@@ -29,7 +29,7 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 
 ### Linux (PengVIn)
 
-1. Download `undercover-0.3.42-pengvin.zip` from the **Releases** page.
+1. Download `undercover-0.3.43-pengvin.zip` from the **Releases** page.
 2. Extract the `undercover` folder into PengVIn's `mods` folder, usually `~/.local/share/PengVIn/mods`.
 3. Turn on VISE and Undercover in PengVIn, then restart the game.
 

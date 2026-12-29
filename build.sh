@@ -8,5 +8,5 @@ mkdir -p dist/pengvin
 cp -r undercover dist/pengvin/
 cp README.md LICENSE dist/pengvin/undercover/
 if [ -d licenses ]; then cp -r licenses dist/pengvin/undercover/; fi
-(cd dist/pengvin && zip -qrX ../undercover-0.3.42-pengvin.zip undercover)
+(cd dist/pengvin && zip -qrX ../undercover-0.3.43-pengvin.zip undercover)
 rm -rf dist/pengvin dist/vise

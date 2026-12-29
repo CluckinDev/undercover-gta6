@@ -282,6 +282,7 @@ end
 type Deguisement = { modele: any?, a_rendre: boolean?, genre: string, souche: string, groupe: number, faction: number, habits: any, propres: any, copie: number?, mise: number?,
     qui: number, grille: boolean, x: number, y: number, z: number, corps: string?, age: number }
 local d: Deguisement? = nil
+local ailleurs: { [number]: Deguisement } = {} -- celui de l'autre personnage, pendant que vous jouez celui-ci
 local pris: { [string]: boolean } = {} -- corps déjà dépouillés
 local refus: { [string]: string } = {} -- corps qui ne donnent rien, et pourquoi
 local soupcons: { [string]: { n: number, regarde: boolean, prevenu: boolean } } = {}
@@ -992,6 +993,12 @@ local function retirer_restes(ped: string, dt: number)
         end
     end
     local voulu, n = Tenue.sans_restes(porte, habits, propres, homme, r.pieds ~= true)
+    if voulu == nil and Tenue.garde_essentiel(porte, habits, propres) then
+        -- Encore le pantalon ou la chemise de l'uniforme : rien ne pouvait partir sans vous laisser à moitié nu. Toute la tenue 0 revient.
+        local _, assez = Tenue.habits(propres, homme)
+        voulu = if assez then Tenue.composer(porte, propres) else nil
+        n = #habits
+    end
     restes_vus = if voulu ~= nil then restes_vus + 1 else 0
     if voulu == nil and r.pieds ~= true and Tenue.part_base(propres, porte) >= 0.6 then
         -- Revenu entier dans vos habits : ensuite, si vous ôtez vos chaussures, c'est votre choix.
@@ -1034,6 +1041,11 @@ local function prendre(ped: string, p: string)
         return
     end
     local i = info(p)
+    if d ~= nil and d.qui ~= qui() then -- celui de l'autre personnage : ses habits ne sont pas les vôtres (29/12)
+        finir_role("autre personnage")
+        ailleurs[d.qui] = d
+        d = nil
+    end
     local ancien = d
     local x, y, z = position(ped)
     -- Le sac avec vos habits : juste derrière vous, du côté opposé au corps.
@@ -1075,8 +1087,16 @@ local function prendre(ped: string, p: string)
         if ancien ~= nil then
             propres = ancien.propres
         else
-            propres, gardee = tenue_zero(moi, homme)
-            if propres ~= moi then
+            -- Sans les gants que Loose Ends vous a mis avec le bandeau : ils ne sont pas à vous.
+            local okg, gant = pcall(vise.exports.call, "gants.piece")
+            local a_vous = {}
+            for _, q in moi do
+                if not (okg and gant ~= nil and q.kit == gant) then
+                    table.insert(a_vous, q)
+                end
+            end
+            propres, gardee = tenue_zero(a_vous, homme)
+            if propres ~= a_vous then
                 Tenue.rendre(copie) -- elle montre ce que vous portiez là, pas la tenue 0
                 copie = nil
             end
@@ -1464,7 +1484,7 @@ end)
 
 -- Portez-vous un déguisement, même grillé ? (gants de Loose Ends)
 vise.exports.provide("infiltration.deguise", function(): boolean
-    return d ~= nil
+    return d ~= nil and d.qui == qui() -- l'uniforme de Jason empêchait les gants de Lucia (29/12)
 end)
 
 -- Arme longue portée en public (règle du mod Coffres) : chaque policier qui la voit la remarque peu à peu, avec la même jauge.
@@ -1723,6 +1743,17 @@ local function a_chaque_image(dt: number)
         local moi = qui()
         depuis_perso = if moi ~= perso_vu then 0 else depuis_perso + pas
         perso_vu = moi
+        -- Chacun son déguisement : celui de l'autre est mis de côté dès que ce personnage en a un à lui.
+        if ailleurs[moi] ~= nil and travail == nil and depuis_perso > 1 and (e == nil or e.qui ~= moi) then
+            local l = ailleurs[moi]
+            ailleurs[moi] = nil
+            if e ~= nil then
+                finir_role("autre personnage")
+                ailleurs[e.qui] = e
+            end
+            d, e = l, l
+            ranger()
+        end
         -- La demande est tenue par le déguisement lui-même : elle attend le retour de son personnage (28/12).
         if e ~= nil and moi == e.qui then
             e.modele = e.modele or modele_de(ped)
@@ -1778,7 +1809,7 @@ local function a_chaque_image(dt: number)
         if meme and porte_t >= 1 then
             porte_t = 0
             local porte = Tenue.lire(ped)
-            doute = if porte ~= nil and Tenue.part_base(e.habits, porte) < 0.5 then doute + 1 else 0
+            doute = if porte ~= nil and (Tenue.part_base(e.habits, porte) < 0.5 or Tenue.entamee(e.habits, porte)) then doute + 1 else 0
             -- Chapeau, lunettes, casquette ramassée : le jeu ressort vos habits. on n'insiste pas, le déguisement
             -- s'arrête là. Remettre la tenue de force l'avait laissé presque nu.
             local suite = if doute >= 2 and porte ~= nil then apres_animation(ped, e, porte) else nil

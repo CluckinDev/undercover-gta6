@@ -32,6 +32,9 @@ local BAS = table_de("pants shorts skirts")
 local INTIME = table_de("undies lingerie bras")
 Tenue.CORPS, Tenue.ENTIER, Tenue.HAUT, Tenue.BAS = CORPS, ENTIER, HAUT, BAS
 
+-- Le jeu oublie la catégorie d'une pièce de PNJ dès qu'il décharge sa tenue (0 dans le journal du 29/12). Elle passait alors
+-- pour un morceau du corps : l'uniforme restait par bouts et les gants ne partaient plus. On garde donc ce qu'on a su d'elle.
+local connues: { [number]: { cat: number, corps: boolean } } = {}
 function Tenue.lire(ped: string): { Piece }?
     local ok, brut = appel("PED::_GET_EQUIPPED_ITEM_KIT_DATA_FOR_PED", "h->u64", ped)
     local a = if ok then tonumber(brut) else nil
@@ -57,8 +60,13 @@ function Tenue.lire(ped: string): { Piece }?
             local okg, gere = appel("MISC::_IS_KIT_MANAGED", "u32->b", kit)
             local okc, cat = appel("MISC::_GET_KIT_CATEGORY", "u32->u32", kit)
             local c = if okc and type(cat) == "number" then bit32.band(cat, 0xFFFFFFFF) else 0
-            table.insert(l, { kit = kit, var = buffer.readu32(b, i * taille + 4), cat = c,
-                corps = not okg or gere == true or CORPS[c] == true })
+            local corps = not okg or gere == true or CORPS[c] == true
+            if c ~= 0 then
+                connues[kit] = { cat = c, corps = corps }
+            elseif connues[kit] ~= nil then
+                c, corps = connues[kit].cat, connues[kit].corps
+            end
+            table.insert(l, { kit = kit, var = buffer.readu32(b, i * taille + 4), cat = c, corps = corps })
         end
     end
     return if #l >= 3 then l else nil
@@ -167,6 +175,10 @@ function Tenue.relire(s: any): { Piece }?
         end
         table.insert(l, { kit = tonumber(k, 16) :: number, var = tonumber(v :: string, 16) :: number,
             cat = tonumber(c :: string, 16) :: number, corps = g == "1" })
+        local p = l[#l]
+        if p.cat ~= 0 and connues[p.kit] == nil then
+            connues[p.kit] = { cat = p.cat, corps = p.corps }
+        end
     end
     return if #l >= 3 then l else nil
 end
@@ -244,6 +256,42 @@ function Tenue.part_base(voulu: { Piece }, porte: { Piece }?): number
         end
     end
     return Tenue.part(if #l > 0 then l else voulu, porte)
+end
+-- Le haut ou le bas de ces habits a-t-il été ôté en entier (roue du jeu) ? Le déguisement n'en est plus un.
+function Tenue.entamee(voulu: { Piece }, porte: { Piece }): boolean
+    local a: { [number]: boolean } = {}
+    for _, p in porte do
+        a[p.kit] = true
+    end
+    for _, genre in { HAUT, BAS, ENTIER } do
+        local n, reste = 0, 0
+        for _, p in voulu do
+            if genre[p.cat] and not p.corps then
+                n += 1
+                reste += if a[p.kit] then 1 else 0
+            end
+        end
+        if n > 0 and reste == 0 then
+            return true
+        end
+    end
+    return false
+end
+-- Porte-t-on encore le haut, le bas ou la pièce entière de ces habits-là, sans que ce soit aussi à vous ?
+function Tenue.garde_essentiel(porte: { Piece }, habits: { Piece }, propres: { Piece }): boolean
+    local a_eux: { [number]: boolean } = {}
+    for _, p in habits do
+        a_eux[p.kit] = essentiel(p) and not p.corps
+    end
+    for _, p in propres do
+        a_eux[p.kit] = false
+    end
+    for _, p in porte do
+        if a_eux[p.kit] then
+            return true
+        end
+    end
+    return false
 end
 -- Ce qui est porté sans être ni du corps, ni l'essentiel, ni dans aucune des listes données : chapeau, lunettes, masque...
 function Tenue.ajouts(porte: { Piece }, ...: { Piece }): { Piece }
