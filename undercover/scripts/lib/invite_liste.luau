@@ -2,7 +2,9 @@
 -- Une ligne de plus dans la liste d'actions du jeu, en bas à droite (système UI_PROMPT du jeu, aucun dessin).
 -- Ne pas la rattacher au personnage (_UI_PROMPT_CONTEXT_SET_ENTITY) : elle est acceptée mais ne s'affiche pas (vu le 27/12).
 -- La créer quand il est visé, la retirer ensuite. Le jeu ne garde qu'une action par bouton : choisir un bouton libre.
-local Liste = {}
+local Langue = require("infiltration_langue")
+
+local Liste = { texte = Langue.texte }
 
 -- Les boutons « options de la cible » du jeu, valables pendant que L2 est tenu.
 Liste.ROND = 0xD10A3A36 -- INPUT_INTERACT_LOCKON_A : nos ventes

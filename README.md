@@ -24,6 +24,7 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 - Someone is looking? **BLEND IN** appears near a spot where your character can lean, wait or look busy like everyone else.
 - If your cover is blown, that outfit is burned. The police put a star on you. Your own clothes stay where you left them.
 - No text on screen, and nothing happens during missions.
+- The prompts follow the game's language: English, German, French, Italian, Spanish, Portuguese, Polish, Russian, Korean, Japanese and Chinese. The texts are in `undercover/scripts/lib/infiltration_langue.luau`.
 
 ## New in 0.5.18
 
