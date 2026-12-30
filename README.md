@@ -48,7 +48,7 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 
 ### Windows
 
-**New, and not tested in the game yet.** Undercover also needs its native part on Windows: `undercover.asi`, a VISE plugin that does what the Linux module does (restricted areas and the detection gauge). It runs inside VISE, so it is meant for every runner that can load VISE plugins, such as Suspect Classic and the LARP-based ones. VISE needs to support game hooks (plugin ABI 1.6 or newer; checked with 0.9.10).
+**New.** Played with Suspect Classic; LARP-based runners are not tested yet. Undercover also needs its native part on Windows: `undercover.asi`, a VISE plugin that does what the Linux module does (restricted areas and the detection gauge). It runs inside VISE, so it is meant for every runner that can load VISE plugins, such as Suspect Classic and the LARP-based ones. VISE needs to support game hooks (plugin ABI 1.6 or newer; checked with 0.9.10).
 
 1. Build `undercover.asi`: run `windows\build.cmd test` with Visual Studio 2022 (C++ tools) installed.
 2. Copy `windows\build\undercover.asi` into VISE's `plugins` folder.
@@ -65,7 +65,7 @@ Settings are at the top of the scripts. The names and comments in the code are i
 
 ## Still to fix
 
-- On Windows, the native part still has to be tested in the game: see [Windows](#windows).
+- On Windows, only Suspect Classic has been tried so far: see [Windows](#windows).
 - The game's wardrobe wheel still shows your usual outfit as the current one while you are disguised.
 - A bag taken with the clothes cannot always be removed.
 - Hats and glasses are not taken.
