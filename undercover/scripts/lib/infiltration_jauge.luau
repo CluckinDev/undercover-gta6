@@ -3,7 +3,9 @@
 -- Ici, on pose une marque du jeu sur la personne et on donne la valeur ; libundercover.so la transmet à l'interface.
 -- Le composant « vigilance » n'existe que dans cinq styles du jeu (données lues le 27/12). Règle du jeu (0x1ABD40) : bleu pour un
 -- policier, ambre pour toute autre personne ; une fois pleine, une marque d'alerte.
-local Jauge = {}
+local Pont = require("infiltration_pont")
+
+local Jauge = { dire = Pont.dire }
 
 local MAX = 6
 local AMBRE, BLEU, ALERTE = 0x22ED9FE5, 0x745C312F, 0x7517AD6C
@@ -171,7 +173,7 @@ function Jauge.avancer(dt: number, existe: (string) -> boolean)
     if texte ~= dernier or (texte ~= "" and silence >= 1) then
         dernier, silence = texte, 0
         compteur = (compteur + 1) % 100000
-        pcall(vise.storage.set, "jauge", compteur .. ";" .. texte)
+        Pont.dire("jauge", compteur .. ";" .. texte)
     end
 end
 
