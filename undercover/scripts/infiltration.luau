@@ -15,7 +15,8 @@
 local Prompt = require("prompt_helpers")
 local Liste = require("invite_liste")
 local Transition = require("infiltration_transition")
-local Sac = require("infiltration_sac")
+local Sac: any = require("infiltration_sac")
+Sac.coffre = require("infiltration_coffre") -- rangé ici : Luau limite le nombre de variables du script
 local DOUBLES = require("infiltration_doubles")
 local NpcDirector = require("npc_director")
 local Tenue = require("infiltration_tenue")
@@ -1052,14 +1053,32 @@ local function a_vous(ped: string, e: Deguisement): any
     local porte = Tenue.lire(ped)
     return if porte == nil then e.propres else Tenue.et(Tenue.sans_tete(e.propres), Tenue.tete(porte))
 end
+-- Vos habits sont revenus grâce à nous : à retenir jusqu'à ce qu'une partie chargée les ait.
+Sac.suivis = {} :: { [number]: any }
+function Sac.noter()
+    local cle = string.format("tenue0_%08X", qui())
+    local r: any = vise.storage.get(cle)
+    if type(r) == "table" then
+        r.rendu, r.choisi = true, nil
+        vise.storage.set(cle, r)
+        Sac.suivis[qui()] = { n = 0, charge = true }
+    end
+end
 local function remettre(ped: string): boolean
-    local e = d
+    local e: any = d
+    if e == nil or e.qui ~= qui() then -- plus déguisé, mais vos habits ne sont jamais revenus
+        local propres = Tenue.perdue(vise.storage.get(string.format("tenue0_%08X", qui())), Tenue.lire(ped))
+        e = if propres ~= nil then { propres = propres } else nil
+    end
     if e == nil or travail ~= nil then
         return false
     end
     local function second(r: string)
         if r == "ok" then
-            quitter("vos habits")
+            Sac.noter()
+            if d == e then
+                quitter("vos habits")
+            end
         else
             notifier("Could not get your clothes back on. A wardrobe will do.")
         end
@@ -1188,6 +1207,30 @@ local function retirer_restes(ped: string, dt: number)
         restes_qui, restes_essais, restes_vus = qui(), 0, 0
     end
     local r: any = vise.storage.get(cle_base())
+    if type(r) == "table" and r.rendu == true and not vrai("DLC::GET_IS_LOADING_SCREEN_ACTIVE", "->b") and not vrai("CAMERA::IS_SCREEN_FADED_OUT", "->b") then
+        local s0 = Sac.suivis[qui()] or { n = 0, charge = false }
+        Sac.suivis[qui()] = s0
+        local porte0 = Tenue.lire(ped)
+        local quoi = Tenue.rendue(r, porte0, s0)
+        if quoi == "remettre" then
+            log("partie chargée sans vos habits rendus : on les remet")
+            changer(ped, Tenue.composer(porte0 :: any, Tenue.et(Tenue.sans_tete(Tenue.relire(r.propres) :: any), Tenue.tete(porte0 :: any))) or porte0, nil, false, function(res: string)
+                log("vos habits, après le chargement : " .. res)
+                s0.essais = (s0.essais or 0) + 1
+                if res ~= "ok" and s0.essais < 3 then
+                    s0.charge = false -- on réessaiera
+                elseif res ~= "ok" then -- il reste le coffre
+                    vise.storage.set(cle_base(), { propres = r.propres, habits = r.habits, net = true })
+                end
+            end)
+            return
+        elseif quoi ~= nil then
+            log("vos habits rendus : " .. quoi)
+            r.rendu = nil
+            r.choisi = if quoi == "choisi" then true else r.choisi
+            vise.storage.set(cle_base(), r)
+        end
+    end
     if restes_essais >= 3 or type(r) ~= "table" then
         return
     end
@@ -1213,9 +1256,11 @@ local function retirer_restes(ped: string, dt: number)
         n = #habits
     end
     restes_vus = if voulu ~= nil then restes_vus + 1 else 0
-    if voulu == nil and r.pieds ~= true and Tenue.part_base(propres, porte) >= 0.6 then
+    -- Dix passages de suite (15 s) : vues un instant, elles ne sont pas revenues (30/12).
+    Sac.revenus = if voulu == nil and r.pieds ~= true and Tenue.part_base(propres, porte) >= 0.6 then (Sac.revenus or 0) + 1 else 0
+    if Sac.revenus >= 10 then
         -- Revenu entier dans vos habits : ensuite, si vous ôtez vos chaussures, c'est votre choix.
-        vise.storage.set(cle_base(), { propres = r.propres, habits = r.habits, net = true, pieds = true })
+        vise.storage.set(cle_base(), { propres = r.propres, habits = r.habits, net = true, pieds = true, rendu = r.rendu, choisi = r.choisi })
     end
     if voulu == nil or restes_vus < 2 then
         return
@@ -1567,6 +1612,12 @@ local function reprendre(ped: string, dt: number)
         return
     end
     reprise_t = 0
+    -- Tant que la partie charge, ce que vous portez ne veut rien dire (deux minutes au plus).
+    r.charge = (r.charge or 0) + 1
+    if r.charge < 40 and (Tenue.lire(ped) == nil or vrai("DLC::GET_IS_LOADING_SCREEN_ACTIVE", "->b") or vrai("CAMERA::IS_SCREEN_FADED_OUT", "->b")) then
+        reprise_vu = 0
+        return
+    end
     local habits, propres = Tenue.relire(r.habits), Tenue.relire(r.propres)
     if habits == nil or propres == nil or d ~= nil then
         reprise = nil
@@ -1583,15 +1634,26 @@ local function reprendre(ped: string, dt: number)
         return
     end
     reprise_vu += 1
-    if reprise_vu >= 4 then -- le jeu habille par étapes au chargement : on laisse 12 s
+    -- Le jeu habille par étapes au chargement : on laisse 12 s, ou 6 s si vous êtes déjà habillé en entier, sans rien de l'uniforme.
+    local mis = Tenue.lire(ped)
+    local autre = mis ~= nil and Tenue.part_base(habits, mis) == 0 and select(2, Tenue.habits(mis, vrai("PED::IS_PED_MALE", "h->b", ped)))
+    if reprise_vu >= (if autre then 2 else 4) then
+        -- Partie enregistrée en uniforme : le jeu ne sait pas le rendre et vous habille à moitié, ou de n'importe quoi (30/12).
+        local porte = Tenue.lire(ped)
+        local perdu = porte ~= nil and (Tenue.part_base(propres, porte) < 0.6 or not select(2, Tenue.habits(porte, vrai("PED::IS_PED_MALE", "h->b", ped))))
+        if perdu and (travail ~= nil or en_mission() or en_vehicule(ped)) then
+            return -- dès que ce sera possible
+        end
         reprise = nil
         ranger()
         log("plus dans la tenue enregistrée : oubliée")
-        -- Partie enregistrée en uniforme : si le jeu n'a pas su le rendre, vous seriez à moitié habillé.
-        local porte = Tenue.lire(ped)
-        if porte ~= nil and travail == nil and not en_mission() and not select(2, Tenue.habits(porte, vrai("PED::IS_PED_MALE", "h->b", ped))) then
+        if perdu and porte ~= nil then
+            log("porté au chargement : " .. Tenue.ecrire(porte))
             changer(ped, Tenue.et(Tenue.sans_tete(propres), Tenue.tete(porte)), nil, false, function(res: string)
-                log("à moitié habillé au chargement, vos habits : " .. res)
+                log("uniforme perdu au chargement, vos habits : " .. res)
+                if res == "ok" then
+                    Sac.noter()
+                end
             end)
         end
     end
@@ -2113,6 +2175,15 @@ local function a_chaque_image(dt: number)
             elseif doute >= 2 and porte ~= nil and suite == nil and travail == nil then
                 doute = 0
                 log("porté : " .. Tenue.ecrire(porte) .. " ; tenue : " .. Tenue.ecrire(e.habits))
+                local r0: any = vise.storage.get(cle_base())
+                local revenus = Tenue.part_base(e.propres, porte) >= 0.6
+                log(string.format("vos habits d'avant : %s", if revenus then "remis" else "non, une autre tenue"))
+                if revenus then -- remis par la garde-robe ou le jeu : à retenir, comme au coffre (31/12)
+                    Sac.noter()
+                elseif type(r0) == "table" and not mission and malheur >= 60 then -- votre choix : on ne vous propose plus les anciens
+                    r0.choisi = true
+                    vise.storage.set(cle_base(), r0)
+                end
                 quitter("vous avez changé de vêtements")
                 return
             end
@@ -2160,6 +2231,31 @@ local function a_chaque_image(dt: number)
             montrer("habits", function()
                 return Prompt.at(s.x, s.y, s.z - 0.6, Liste.texte("Take your clothes back"))
             end)
+            return
+        end
+    end
+    if corps == nil and not court and (s == nil or s.qui ~= qui() or s.age > 3) then
+        local x, y, z = position(ped)
+        local rendre = s ~= nil and s.qui == qui() or Tenue.perdue(vise.storage.get(cle_base()), Tenue.lire(ped)) ~= nil
+        local c = if rendre and x ~= nil then Sac.coffre.ici(x, y, z) else nil
+        -- Coffre ouvert seulement (demandé le 31/12). Le bouton habituel y est au jeu : notre ligne va dans sa liste.
+        if c ~= nil then
+            local i2 = invite
+            if i2 ~= nil and i2.sur == "habits" and (not i2.liste or Liste.existe(i2.id)) then
+                return
+            end
+            retirer()
+            log("invite du coffre")
+            local id, err = Liste.creer(Liste.texte("Take your clothes back"), CROIX_LISTE)
+            if id ~= nil then
+                invite = { id = id, sur = "habits", liste = true, libre = false }
+                invite_t = 0
+            else
+                log("invite de la liste impossible : " .. tostring(err))
+                montrer("habits", function()
+                    return Prompt.at(c.x, c.y, c.z + 0.3, Liste.texte("Take your clothes back"))
+                end)
+            end
             return
         end
     end

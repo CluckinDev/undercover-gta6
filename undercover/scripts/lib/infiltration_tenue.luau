@@ -403,6 +403,38 @@ function Tenue.sans(propres: { Piece }, habits: { Piece }, homme: boolean): ({ P
     return l, #propres - #l
 end
 
+-- Vos habits enregistrés, s'ils ne sont jamais revenus depuis le déguisement : ni remis (pieds), ni remplacés par vous (choisi).
+function Tenue.perdue(r: any, porte: { Piece }?): { Piece }?
+    if type(r) ~= "table" or r.pieds == true and r.rendu ~= true or r.choisi == true or porte == nil then
+        return nil
+    end
+    local propres = Tenue.relire(r.propres)
+    return if propres ~= nil and Tenue.part_base(propres, porte) < 0.6 then propres else nil
+end
+
+-- Vos habits rendus par nous, puis la partie quittée sans sauvegarde : le jeu recharge les anciens (30/12). `r.rendu` s'en souvient.
+-- `s` : l'état de ce personnage depuis le chargement du script. Appelé toutes les 1,5 s, hors déguisement.
+-- « remettre » : la partie chargée ne les a pas ; « gardes » : elle les a ; « choisi » : vous vous êtes changé depuis ; sinon nil.
+function Tenue.rendue(r: any, porte: { Piece }?, s: { n: number, charge: boolean, oui: boolean? }): string?
+    if type(r) ~= "table" or r.rendu ~= true or porte == nil then
+        return nil
+    end
+    local propres = Tenue.relire(r.propres)
+    if propres == nil then
+        return nil
+    end
+    local oui = Tenue.part_base(propres, porte) >= 0.6
+    s.n = if s.oui == oui then s.n + 1 else 1
+    s.oui = oui
+    -- Six secondes de suite pour les remettre, douze pour le reste : le jeu habille par étapes.
+    if s.n < (if s.charge or oui then 8 else 4) or s.charge and oui then
+        return nil
+    end
+    local avant = s.charge
+    s.n, s.charge = 0, true
+    return if avant then "choisi" elseif oui then "gardes" else "remettre"
+end
+
 -- Copie, gardée par le jeu, de ce que porte quelqu'un : la manière la plus sûre de tout lui rendre plus tard.
 function Tenue.copier(ped: string): number?
     local ok, c = appel("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
