@@ -17,6 +17,7 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 ## Features
 
 - Works with police, security, medics, firefighters, builders, the military and shop staff.
+- You can also take the clothes of most other people, though not all of them. Those are just for the look: they do not disguise you as anyone.
 - They know each other: stay too close for too long and suspicion rises, on the game's own detection gauge. Leaders notice sooner and from farther away.
 - Running, crouching or drawing a weapon makes it worse. Walking and staying behind them helps.
 - **Restricted areas are the game's own.** In the right outfit you can walk in without trespassing. Blow your cover and it counts again.
