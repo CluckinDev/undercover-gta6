@@ -183,10 +183,11 @@ function Tenue.relire(s: any): { Piece }?
     return if #l >= 3 then l else nil
 end
 
--- Chapeau, casque et lunettes : ils tombent quand on frappe quelqu'un, le corps ne les porte plus.
+-- Chapeau, casque et lunettes.
 local TOMBE = table_de("hats headwear headgear helmets eyewear glasses sunglasses")
 TOMBE[0xAA762282], TOMBE[0xD49A5421] = true, true -- rangées avec les lunettes dans le code du jeu, sans nom connu
-function Tenue.tombables(l: { Piece }): { Piece }
+-- Le jeu les gère tout seul : un déguisement ne les prend jamais, et ceux que vous portez restent.
+function Tenue.tete(l: { Piece }): { Piece }
     local t: { Piece } = {}
     for _, p in l do
         if TOMBE[p.cat] and not p.corps then
@@ -195,20 +196,21 @@ function Tenue.tombables(l: { Piece }): { Piece }
     end
     return t
 end
--- Les habits, avec ce qui était porté avant de tomber (sauf s'il y a déjà une pièce du même genre).
-function Tenue.completer(habits: { Piece }, avant: { Piece }): ({ Piece }, number)
-    local genres: { [number]: boolean } = {}
-    for _, p in habits do
-        genres[p.cat] = true
-    end
-    local l, n = table.clone(habits), 0
-    for _, p in avant do
-        if not genres[p.cat] then
-            table.insert(l, p)
-            n += 1
+function Tenue.sans_tete(l: { Piece }): { Piece }
+    local t: { Piece } = {}
+    for _, p in l do
+        if p.corps or not TOMBE[p.cat] then
+            table.insert(t, p)
         end
     end
-    return l, n
+    return t
+end
+function Tenue.et(a: { Piece }, b: { Piece }): { Piece }
+    local l = table.clone(a)
+    for _, p in b do
+        table.insert(l, p)
+    end
+    return l
 end
 
 -- Part (0 à 1) des habits voulus qui sont portés.
@@ -413,6 +415,26 @@ function Tenue.copier(ped: string): number?
     end
     Tenue.rendre(c)
     return nil
+end
+-- La tenue enregistrée du personnage, que le jeu ressort (animation, mort, chargement) : celle qu'il porte, comme le jeu le fait
+-- lui-même après un chapeau (relevé du 30/12). `qui` : le personnage. Rend ce qui s'est passé, pour le journal.
+local COURANTE = 0x9D26590D
+function Tenue.enregistrer(ped: string, qui: number): string
+    local ok, actif = appel("PERSCHAR::_GET_ACTIVE_PERSCHAR_OUTFIT_HASH", "u32,i32->u32", qui, 1)
+    if not ok or type(actif) ~= "number" or bit32.band(actif, 0xFFFFFFFF) ~= COURANTE then
+        return "inchangée, emplacement inattendu"
+    end
+    local okc, c = appel("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
+    if not okc or type(c) ~= "number" then
+        return "inchangée, pas de collection"
+    end
+    local okl, lue = appel("MISC::_COPY_PED_BASE_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c)
+    local okm, mise = false, nil :: any
+    if okl and lue == true then
+        okm, mise = appel("MISC::_COPY_OUTFIT_COLLECTION_TO_PERSCHAR_OUTFIT", "u32,i32,u32->b", qui, c, COURANTE)
+    end
+    appel("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", c)
+    return if okm and mise == true then "à jour" else "refusée"
 end
 function Tenue.rendre(c: number?)
     if c ~= nil then

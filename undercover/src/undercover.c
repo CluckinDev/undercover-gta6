@@ -14,6 +14,7 @@
 #include "pengvin_mod.h"
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -34,6 +35,18 @@
 #define RVA_MONTRER 0x1A9FC0u /* (arc, place, police, 0, valeur, degrés) */
 #define RVA_RENDRE 0x1ABE20u  /* (arc, place) */
 #define RVA_PED 0x526E340u
+/* Zones interdites du jeu. Chaque personne a sa fiche d'accès (0x4FC0590) ; le jeu l'interroge en 0x1141C0 (fiche, zone, sorte, large,
+ * &position) et 0x1523E40 (fiche, sorte, &position), une position nulle voulant dire « là où elle est ». Bonne tenue au bon endroit (le
+ * script le dit) : pour la fiche du joueur, et elle seule, on présente une position hors de toute zone.
+ * La fiche porte aussi la liste des zones où la personne se trouve (tables à +0x1E0 et +0x1F0), tenue par le jeu selon ses propres
+ * contours. On la donne au script (« undercover.zones »), qui répond zone par zone : "acces":"<n>;<mode>;<zone>,-<zone>,..." ;
+ * mode 0 : rien ; 1 : zones nommées ouvertes, et les inconnues aussi ; 2 : zones nommées seulement ; « - » : fermée. */
+#define RVA_ZONE 0x1141C0u
+#define RVA_ZONES 0x1523E40u
+#define RVA_VERROU 0x4B40u     /* (verrou) : prendre, réentrant */
+#define RVA_LACHER 0x4D9DAB0u
+#define VERROU 0xA945300u      /* celui que le jeu prend pour lire les fiches */
+#define RVA_FICHE 0x4FC0590u /* (indice de la personne) : sa fiche d'accès, simple lecture */
 #define ARC 0x74F8B20u    /* données : l'arc, le joueur, les personnes, la durée de l'image */
 #define JOUEUR 0xAB56E38u
 #define PERSONNES 0xABB6918u
@@ -83,6 +96,14 @@ static struct { uint64_t ped; uint32_t place; float angle; } arcs[MAX];
 static uint64_t arc_vu;
 static uint64_t toujours = 1;
 static int occupe;
+static uint64_t acces;   /* 1 : tenue à sa place */
+static uint32_t reponses; /* questions du jeu détournées */
+static uint32_t limites;  /* dont : posées alors que la fiche ne porte encore aucune zone */
+static bool acces_ok;
+static double acces_age = 1e9, acces_note;
+static long acces_n = -1;
+static uint64_t acces_mode;
+static _Alignas(16) float ailleurs[4] = {-19000.0f, -19000.0f, 3000.0f, 0.0f};
 
 #define F(type, rva) ((type)(hote->title_base + (rva)))
 #define LIRE(type, a) (*(const type *)(a))
@@ -156,6 +177,71 @@ static void apres(uintptr_t u, pengvin_regs_t *r) {
     __atomic_store_n(&occupe, 0, __ATOMIC_RELEASE);
 }
 
+typedef uint64_t(MS *fn_fiche)(uint32_t);
+typedef void(MS *fn_verrou)(uint64_t);
+#define NZ 16
+#define NC 512
+static uint32_t ici[NZ];          /* zones où se trouve le joueur, vues par le crochet */
+static uint32_t n_ici;
+static uint32_t connues[NC];      /* réponses du script : ouvertes, puis fermées */
+static uint32_t n_ouvertes, n_connues;
+static int occupe_zones;
+
+static bool ouverte(uint32_t zone, uint64_t mode) {
+    const uint32_t a = __atomic_load_n(&n_ouvertes, __ATOMIC_ACQUIRE), b = __atomic_load_n(&n_connues, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < b && i < NC; i++) if (__atomic_load_n(&connues[i], __ATOMIC_RELAXED) == zone) return i < a;
+    return mode == 1;
+}
+/* Une table du jeu : groupes de 16, un octet d'état par case (0x80 : vide). */
+static uint32_t relever(uint64_t table, uint32_t groupe, uint32_t pas, uint32_t *z, uint32_t n) {
+    const uint32_t g = LIRE(uint32_t, table);
+    const uint64_t t = LIRE(uint64_t, table + 8);
+    if (t < 0x10000 || g > 64) return n;
+    for (uint32_t i = 0; i < g; i++)
+        for (uint32_t k = 0; k < 16; k++)
+            if (!(LIRE(uint8_t, t + (uint64_t)i * groupe + k) & 0x80) && n < NZ) z[n++] = LIRE(uint32_t, t + (uint64_t)i * groupe + 16 + k * pas);
+    return n;
+}
+static uint32_t zones_de(uint64_t fiche, uint32_t *z) {
+    F(fn_verrou, RVA_VERROU)(hote->title_base + VERROU);
+    uint32_t n = relever(fiche + 0x1E0, 0x1B10, 0x1B0, z, 0);
+    n = relever(fiche + 0x1F0, 0x390, 0x38, z, n);
+    F(fn_verrou, RVA_LACHER)(hote->title_base + VERROU);
+    return n;
+}
+
+static bool est_joueur(uint64_t fiche) {
+    const uint64_t j = LIRE(uint64_t, hote->title_base + JOUEUR);
+    if (!fiche || j < 0x10000 || F(fn_fiche, RVA_FICHE)(LIRE(uint32_t, j + 0x9C)) != fiche) return false;
+    return true;
+}
+static void avant_zone(uintptr_t u, pengvin_regs_t *r) { /* cinquième argument : sur la pile */
+    (void)u;
+    const uint64_t mode = __atomic_load_n(&acces, __ATOMIC_ACQUIRE);
+    if (!mode || !est_joueur(r->rcx) || !ouverte((uint32_t)r->rdx, mode)) return;
+    *(uint64_t *)(r->rsp + 0x28) = (uint64_t)(uintptr_t)ailleurs;
+    __atomic_add_fetch(&reponses, 1, __ATOMIC_RELAXED);
+}
+static void avant_zones(uintptr_t u, pengvin_regs_t *r) {
+    (void)u;
+    if (!est_joueur(r->rcx)) return;
+    uint32_t z[NZ];
+    const uint32_t n = zones_de(r->rcx, z);
+    if (!__atomic_exchange_n(&occupe_zones, 1, __ATOMIC_ACQUIRE)) {
+        for (uint32_t i = 0; i < n; i++) __atomic_store_n(&ici[i], z[i], __ATOMIC_RELAXED);
+        __atomic_store_n(&n_ici, n, __ATOMIC_RELEASE);
+        __atomic_store_n(&occupe_zones, 0, __ATOMIC_RELEASE);
+    }
+    const uint64_t mode = __atomic_load_n(&acces, __ATOMIC_ACQUIRE);
+    /* À la limite (rue et cour, cour et hall), la position est déjà dans la zone et la fiche encore vide : un seul regard à cet instant
+     * suffisait à vous faire repérer. Près d'un lieu de la tenue, on répond donc déjà ; une zone fermée l'est dès qu'elle est sur la fiche. */
+    if (!mode || (!n && mode != 1)) return;
+    if (!n) __atomic_add_fetch(&limites, 1, __ATOMIC_RELAXED);
+    for (uint32_t i = 0; i < n; i++) if (!ouverte(z[i], mode)) return; /* une seule zone fermée suffit : intrusion */
+    r->r8 = (uint64_t)(uintptr_t)ailleurs;
+    __atomic_add_fetch(&reponses, 1, __ATOMIC_RELAXED);
+}
+
 static int chiffre(char c) {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
@@ -163,6 +249,34 @@ static int chiffre(char c) {
 static void vider(void) {
     for (int i = 0; i < MAX; i++) __atomic_store_n(&peds[i], 0, __ATOMIC_RELEASE);
     n_suivis = 0;
+}
+
+/* Ouvertes d'abord, fermées ensuite. Réécrit seulement si la réponse a changé. */
+static void apprendre(const char *t) {
+    static char avant[8192];
+    size_t l = strcspn(t, "\"");
+    if (l >= sizeof avant) l = sizeof avant - 1;
+    if (strlen(avant) == l && !memcmp(avant, t, l)) return;
+    memcpy(avant, t, l);
+    avant[l] = 0;
+    uint32_t n = 0, o = 0;
+    static uint32_t neuf[NC];
+    for (int passe = 0; passe < 2; passe++) {
+        for (const char *q = avant; *q && n < NC;) {
+            const bool ferme = *q == '-';
+            char *fin;
+            const uint32_t z = (uint32_t)strtoul(q + ferme, &fin, 16);
+            if (fin == q + ferme) break;
+            if (ferme == (passe == 1)) neuf[n++] = z;
+            q = *fin == ',' ? fin + 1 : fin;
+        }
+        if (!passe) o = n;
+    }
+    __atomic_store_n(&n_connues, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&n_ouvertes, 0, __ATOMIC_RELEASE);
+    for (uint32_t i = 0; i < n; i++) __atomic_store_n(&connues[i], neuf[i], __ATOMIC_RELAXED);
+    __atomic_store_n(&n_ouvertes, o, __ATOMIC_RELEASE);
+    __atomic_store_n(&n_connues, n, __ATOMIC_RELEASE);
 }
 
 static void lire(void) {
@@ -177,6 +291,19 @@ static void lire(void) {
     close(d);
     if (n <= 0) return;
     f[n] = 0;
+    const char *q = strstr(f, "\"acces\":\"");
+    if (q) {
+        char *fin;
+        const long k = strtol(q + 9, &fin, 10);
+        if (k != acces_n && *fin == ';') {
+            acces_n = k;
+            if (!premiere) {
+                acces_mode = fin[1] == '1' ? 1 : fin[1] == '2' ? 2 : 0;
+                acces_age = acces_mode ? 0 : 1e9;
+                if (acces_mode) apprendre(fin[2] == ';' ? fin + 3 : "");
+            }
+        }
+    }
     if (premiere) { /* écrit avant ce lancement : ces personnages n'existent plus */
         premiere = false;
         return;
@@ -213,13 +340,47 @@ static void prevenir(const char *qui) {
                           (pengvin_utf8_t){(const uint8_t *)json, (size_t)n}, 0);
 }
 
+/* Au script, dès qu'elles changent, et de temps en temps s'il a été rechargé. */
+static void dire_zones(double dt) {
+    static char dites[NZ * 9 + 1] = "?";
+    static double silence;
+    char t[NZ * 9 + 1] = "", json[256];
+    const uint32_t n = __atomic_load_n(&n_ici, __ATOMIC_ACQUIRE);
+    size_t k = 0;
+    for (uint32_t i = 0; i < n && i < NZ; i++) k += (size_t)snprintf(t + k, sizeof t - k, "%08X,", __atomic_load_n(&ici[i], __ATOMIC_RELAXED));
+    silence += dt;
+    if (!strcmp(t, dites) && silence < 3) return;
+    strcpy(dites, t);
+    silence = 0;
+    const int l = snprintf(json, sizeof json, "{\"name\":\"undercover.zones\",\"payload\":{\"ids\":\"%s\"}}", t);
+    if (l > 0 && l < (int)sizeof json)
+        hote->events.emit(hote->events.ctx, PENGVIN_UTF8_LIT("vise:emit_event"), (pengvin_utf8_t){(const uint8_t *)json, (size_t)l}, 0);
+}
+
 static void tick(uintptr_t user, uint32_t frame, double dt, bool joueur_pret) {
     (void)user; (void)frame;
     age += dt;
     attente += dt;
     battement += dt;
+    acces_age += dt;
+    if (branche || acces_ok) lire();
+    const uint64_t droit = acces_ok && joueur_pret && acces_age < PERIME ? acces_mode : 0, avant = acces;
+    __atomic_store_n(&acces, droit, __ATOMIC_RELEASE);
+    if (acces_ok) dire_zones(dt);
+    if (!droit != !avant) {
+        if (droit) LOG(hote, PENGVIN_LOG_INFO, "accès : la tenue ouvre la zone");
+        else LOG(hote, PENGVIN_LOG_INFO, "accès : fini");
+    }
+    if ((acces_note += dt) >= 5) {
+        const uint32_t k = __atomic_exchange_n(&reponses, 0, __ATOMIC_RELAXED), v = __atomic_exchange_n(&limites, 0, __ATOMIC_RELAXED);
+        acces_note = 0;
+        if (k) {
+            char t[96];
+            const int l = snprintf(t, sizeof t, "accès : %u question(s) du jeu en 5 s, dont %u sans zone sur la fiche", k, v);
+            hote->log(hote->ctx, PENGVIN_LOG_INFO, (pengvin_utf8_t){(const uint8_t *)t, (size_t)l});
+        }
+    }
     if (branche) {
-        lire();
         if (!joueur_pret || age > PERIME) vider();
         for (int i = 0; i < MAX; i++) {
             uint64_t p = 0;
@@ -257,11 +418,27 @@ static void tick(uintptr_t user, uint32_t frame, double dt, bool joueur_pret) {
 static void arret(uintptr_t user) {
     (void)user;
     vider();
+    __atomic_store_n(&acces, 0, __ATOMIC_RELEASE);
 }
 
 static bool est(uint32_t rva, const uint8_t *code, size_t n) {
     uint8_t l[32];
     return n <= sizeof l && hote->memory.read(hote->title_base + rva, l, n) && !memcmp(l, code, n);
+}
+
+static void brancher_acces(void) {
+    static const uint8_t ZONE[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58};
+    static const uint8_t ZONES[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38};
+    static const uint8_t FICHE[] = {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00};
+    static const uint8_t PRENDRE[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
+    static const uint8_t LACHER[] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10};
+    if (hote->hooks.stage_entry && est(RVA_VERROU, PRENDRE, sizeof PRENDRE) && est(RVA_LACHER, LACHER, sizeof LACHER) && est(RVA_FICHE, FICHE, sizeof FICHE) && est(RVA_ZONE, ZONE, sizeof ZONE) && est(RVA_ZONES, ZONES, sizeof ZONES)) {
+        acces_ok = hote->hooks.stage_entry(hote->hooks.ctx, hote->title_base + RVA_ZONE, ZONE, 6, avant_zone, NULL, 0, &toujours);
+        if (acces_ok && !hote->hooks.stage_entry(hote->hooks.ctx, hote->title_base + RVA_ZONES, ZONES, 6, avant_zones, NULL, 0, &toujours))
+            LOG(hote, PENGVIN_LOG_WARN, "accès : seconde question non branchée");
+    }
+    if (acces_ok) LOG(hote, PENGVIN_LOG_INFO, "accès : branché");
+    else LOG(hote, PENGVIN_LOG_WARN, "accès : pas branché");
 }
 
 static void brancher(void) {
@@ -303,6 +480,7 @@ bool pengvin_mod_entry(const pengvin_host_api_t *h, pengvin_mod_callbacks_t *cb)
     snprintf(donnees, sizeof donnees, "%.*s/../.pengvin/data/vise/scripts/.data/infiltration.json", (int)h->mod_dir.len,
              (const char *)h->mod_dir.data);
     brancher();
+    brancher_acces();
     if (!h->events.emit(h->events.ctx, PENGVIN_UTF8_LIT("vise:register_scripts"),
                         (pengvin_utf8_t){(const uint8_t *)json, (size_t)n}, 0)) {
         LOG(h, PENGVIN_LOG_ERROR, "VISE n'a pas pu être prévenu : scripts non chargés");

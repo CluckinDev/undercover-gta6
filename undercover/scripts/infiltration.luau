@@ -7,7 +7,7 @@
 --   loin. Courir, s'accroupir ou sortir une arme aggrave ; marcher normalement et passer dans leur dos aide.
 -- * Démasqué : la police vous recherche, une bande ou un vigile vous attaque. La tenue est grillée, il en faut une autre.
 -- * Vos habits restent là où vous vous êtes changé (invite « TAKE YOUR CLOTHES BACK ») ; une garde-robe marche aussi.
--- * On vous regarde ? Arrêtez-vous : « BLEND IN » vous donne une pose de votre métier. Et changez-vous sans témoin.
+-- * « BLEND IN » : près d'une animation du décor, le personnage s'y installe. Et changez-vous sans témoin.
 -- * Rien pendant les missions. Pas de message ni d'affichage maison : l'invite et la jauge du jeu, et les gens qui se tournent vers vous.
 --
 -- Script VISE (Luau). GPL-3.0-or-later.
@@ -22,6 +22,8 @@ local Tenue = require("infiltration_tenue")
 local MODELES = require("infiltration_modeles")
 local LIEUX = require("infiltration_lieux")
 local Jauge = require("infiltration_jauge")
+local Preteur = require("infiltration_preteur")
+local Decor = require("infiltration_decor")
 
 local function log(m: string)
     vise.log(string.sub("infiltration: " .. m, 1, 320))
@@ -83,7 +85,6 @@ for _, r in MODELES do
 end
 local TEXTES: { [string]: { string } } = { -- nom de la tenue, puis ce qu'elle permet
     police = { "Police uniform", "Officers will take you for one of them." },
-    gang = { "Gang colors", "Their crew will take you for one of them." },
     security = { "Security uniform", "The guards will take you for one of them." },
     medic = { "Medic uniform", "Medical staff will take you for one of them." },
     fire = { "Fire uniform", "Firefighters will take you for one of them." },
@@ -94,9 +95,9 @@ local TEXTES: { [string]: { string } } = { -- nom de la tenue, puis ce qu'elle p
     civil = { "Someone else's clothes", "Nobody will know you by your outfit." },
 }
 -- Ceux dont la bande ou le service entier vous respecte ; pour les autres, seul leur lieu de travail s'ouvre.
-local CORPORATION: { [string]: boolean } = { police = true, gang = true, security = true, medic = true, fire = true, construction = true, military = true }
+local CORPORATION: { [string]: boolean } = { police = true, security = true, medic = true, fire = true, construction = true, military = true }
 local PARTOUT: { [string]: boolean } = { police = true, medic = true, fire = true, construction = true, military = true } -- un collègue où qu'il travaille
-local ATTAQUE: { [string]: boolean } = { gang = true, security = true, military = true }
+local ATTAQUE: { [string]: boolean } = { security = true, military = true }
 
 -- Outils --------------------------------------------------------------------------------------------
 local function joueur(): string?
@@ -164,7 +165,7 @@ local function autour(ped: string): { string }
     end
     for i = 0, n - 1 do
         local h = buffer.readstring(l, i * 16, 16)
-        if h ~= AUCUN and h ~= ped and h ~= invisible then
+        if h ~= AUCUN and h ~= ped and h ~= invisible and not Preteur.est(h) then
             table.insert(res, h)
         end
     end
@@ -263,6 +264,9 @@ local function info(p: string): Info
     local genre, souche, chef = "civil", "civil", false
     if r ~= nil then
         genre, souche, chef = r.genre, r.souche, r.chef
+        if genre == "gang" then -- pas de déguisement de gang : leurs habits ne sont que des habits
+            genre, souche, chef = "civil", "civil", false
+        end
     elseif vrai("PED::_IS_PED_A_COP", "h->b", p) then
         genre, souche = "police", "police"
     end
@@ -279,7 +283,7 @@ local function info(p: string): Info
 end
 
 -- État ----------------------------------------------------------------------------------------------
-type Deguisement = { modele: any?, a_rendre: boolean?, genre: string, souche: string, groupe: number, faction: number, habits: any, propres: any, copie: number?, mise: number?,
+type Deguisement = { preteur: any?, tenue_de: any?, modele: any?, a_rendre: boolean?, genre: string, souche: string, groupe: number, faction: number, habits: any, propres: any, copie: number?, mise: number?,
     qui: number, grille: boolean, x: number, y: number, z: number, corps: string?, age: number }
 local d: Deguisement? = nil
 local ailleurs: { [number]: Deguisement } = {} -- celui de l'autre personnage, pendant que vous jouez celui-ci
@@ -297,7 +301,7 @@ local function ranger()
     end
     vise.storage.set("deguisement", { genre = e.genre, souche = e.souche, groupe = string.format("%08X", e.groupe),
         faction = string.format("%08X", e.faction), habits = Tenue.ecrire(e.habits), propres = Tenue.ecrire(e.propres),
-        qui = string.format("%08X", e.qui), grille = e.grille, x = e.x, y = e.y, z = e.z })
+        tenue_de = e.tenue_de, qui = string.format("%08X", e.qui), grille = e.grille, x = e.x, y = e.y, z = e.z })
 end
 
 local REGARD_DICO, REGARD_CLIP = vise.joaat("gameplay@gestures@common"), vise.joaat("inquisitive_look_001")
@@ -329,12 +333,54 @@ local function ouvrir(ped: string, faction: number)
     appel("LAW::_BLOCK_ENTITY_CRIMES_FOR_FACTION", "h,u32,b->", ped, faction, true)
     log(string.format("faction %08X : ses lieux vous sont ouverts", faction))
 end
+-- La méfiance du jeu telle quelle, mais avec des collègues qui perçoivent moins loin, comme si vous étiez plus
+-- loin d'eux. PED::_SET_SENSES_RANGE_MULTIPLIER "h,f32->b" ; -1 = réglage d'origine (lu chez les 140 personnes alentour).
+local PORTEES = { 0.25, 0.4, 0.15 }
+local portee = 1
+-- Méfiance d'un collègue qui vous voit de face, par seconde. La tenue lève
+-- l'intrusion du jeu : sans ceci, plus rien ne monte. Passer devant lui se voit sur la jauge ; rester sous son nez vous trahit.
+local ECHELLE = { 1.0, 1.5, 0.6 } -- distances : normal, sévère, indulgent
+local REGARDS = { { 2.0, 0.22 }, { 4.0, 0.12 }, { 7.0, 0.05 } } -- m, soupçon par seconde
+local function regard_de_face(dist: number): number
+    for _, q in REGARDS do
+        if dist <= q[1] * ECHELLE[portee] then
+            return q[2]
+        end
+    end
+    return 0
+end
+local sourds: { [string]: boolean } = {} -- ceux dont la portée est réduite
+local function assourdir(p: string)
+    if sourds[p] then
+        return
+    end
+    sourds[p] = true
+    local avant = nombre("PED::_GET_PED_SEEING_RANGE", "h->f32", p)
+    local ok, fait = appel("PED::_SET_SENSES_RANGE_MULTIPLIER", "h,f32->b", p, PORTEES[portee])
+    log(string.format("perception réduite à %d %% (%s, %s ; vue %.0f -> %.0f m)", PORTEES[portee] * 100, tostring(ok), tostring(fait), avant,
+        nombre("PED::_GET_PED_SEEING_RANGE", "h->f32", p)))
+end
+local function rendre_sens()
+    for p in sourds do
+        if existe(p) then
+            appel("PED::_SET_SENSES_RANGE_MULTIPLIER", "h,f32->b", p, -1.0)
+        end
+    end
+    table.clear(sourds)
+end
+vise.exports.provide("infiltration.portee", function(): boolean
+    portee = portee % #PORTEES + 1
+    rendre_sens() -- repris au passage suivant avec la nouvelle portée
+    log(string.format("méfiance des collègues : %s (perception %d %%)", ({ "normale", "sévère", "indulgente" })[portee], PORTEES[portee] * 100))
+    return true
+end)
 local function finir_role(pourquoi: string)
     local r = role
     if r == nil then
         return
     end
     role = nil
+    rendre_sens()
     Jauge.montrer("tenue", {})
     for g, avant in r.groupes do
         appel("PED::SET_RELATIONSHIP_BETWEEN_GROUPS", "i32,u32,u32->", avant[1], g, r.moi)
@@ -369,19 +415,30 @@ end
 type Lieu = { nom: string, x: number, y: number, r: number, tenues: { [string]: boolean }, liste: { string }, souche: string }
 local lieux: { Lieu } = {}
 for _, l in LIEUX do
-    local n = { nom = l[1], x = l[2], y = l[3], r = l[4], tenues = {}, liste = string.split(l[5], " "), souche = l[6] }
-    for _, t in n.liste do
-        n.tenues[t] = true
+    local liste: { string } = {}
+    for _, t in string.split(l[5], " ") do
+        if t ~= "gang" then -- les repaires ne sont plus des lieux d'infiltration
+            table.insert(liste, t)
+        end
     end
-    table.insert(lieux, n)
+    if #liste > 0 then
+        local n = { nom = l[1], x = l[2], y = l[3], r = l[4], tenues = {}, liste = liste, souche = l[6] }
+        for _, t in liste do
+            n.tenues[t] = true
+        end
+        table.insert(lieux, n)
+    end
 end
 local lieu: Lieu? = nil
+type Zone = { nom: string, x: number, y: number, tenues: { [string]: boolean } }
+local zones_ici: { string } = {} -- zones interdites du jeu où vous êtes (voir dire_acces)
+local zone_de: { [string]: Zone } = {}
 local lieu_dit: { [string]: boolean } = {}
 local function admis(genre: string, souche: string, l: Lieu): boolean
-    return l.tenues[genre] == true and (genre ~= "gang" or l.souche == souche)
+    return l.tenues[genre] == true
 end
 local NOMS_TENUE: { [string]: string } = { police = "police uniform", security = "security uniform", staff = "staff outfit", medic = "medic uniform", fire = "fire uniform",
-    construction = "work clothes", military = "military uniform", gang = "gang colors", prisoner = "prison clothes" }
+    construction = "work clothes", military = "military uniform", prisoner = "prison clothes" }
 local function suivre_lieu(ped: string, e: Deguisement?)
     local x, y = position(ped)
     local ici: Lieu? = nil
@@ -391,6 +448,14 @@ local function suivre_lieu(ped: string, e: Deguisement?)
             local part = math.sqrt((x - l.x) ^ 2 + (y - l.y) ^ 2) / l.r
             if part < mieux then
                 ici, mieux = l, part
+            end
+        end
+        for _, id in zones_ici do -- la zone du jeu l'emporte sur le cercle
+            local z = zone_de[id]
+            for _, l in lieux do
+                if z ~= nil and l.x == z.x and l.y == z.y then
+                    ici = l
+                end
             end
         end
     end
@@ -410,7 +475,7 @@ local function suivre_lieu(ped: string, e: Deguisement?)
     lieu_dit[cle] = true
     if bon then
         notifier(ici.nom .. ": you look like you belong here.")
-    elseif e.genre ~= "civil" and ici.tenues.gang == nil then
+    elseif e.genre ~= "civil" then
         notifier(string.format("%s: a %s would work better here.", ici.nom, NOMS_TENUE[ici.liste[1]] or "different outfit"))
     end
 end
@@ -423,37 +488,22 @@ local function collegue(e: Deguisement, i: Info): boolean
     if e.genre == "civil" or e.genre == "prisoner" or i.genre ~= e.genre then
         return false
     end
-    return PARTOUT[e.genre] == true or i.souche == e.souche or (e.genre ~= "gang" and i.faction ~= 0 and i.faction == e.faction)
+    return PARTOUT[e.genre] == true or i.souche == e.souche or (i.faction ~= 0 and i.faction == e.faction)
 end
 
 -- Fin du déguisement (vos habits, une garde-robe, une nouvelle partie).
--- Déguisé, le personnage ne ramasse plus de chapeau : le jeu ressortait alors vos habits et le déguisement tombait.
-local chapeaux_bloques = false
-local function bloquer_chapeaux(oui: boolean)
-    if not oui and not chapeaux_bloques then
-        return
-    end
-    local ok, j = appel("PLAYER::PLAYER_ID", "->i32")
-    if ok and type(j) == "number" then
-        local fait, err = appel("PLAYER::_SET_PLAYER_CAN_PICKUP_HAT", "i32,b->", j, not oui)
-        if oui ~= chapeaux_bloques then
-            log("chapeaux à ramasser : " .. (if not fait then "refusé, " .. tostring(err) elseif oui then "bloqués" else "rendus"))
-        end
-        chapeaux_bloques = oui
-    end
-end
 local function quitter(pourquoi: string)
-    bloquer_chapeaux(false)
     finir_role(pourquoi)
     if d ~= nil then
         Tenue.rendre(d.copie)
+        Preteur.finir(d.preteur)
         d = nil
         ranger()
         log("déguisement terminé : " .. pourquoi)
     end
 end
 
-local fondu: { t: number }? = nil
+local fondu: { t: number, point: any?, installe: boolean, lache: boolean, facon: number, depuis: number, pousse: number, fini: number, dit: string, bouge: number }? = nil
 local function cesser_pose(ped: string)
     if fondu ~= nil then
         fondu = nil
@@ -495,11 +545,12 @@ local function demasquer(ped: string, p: string?, pourquoi: string, voisins: { s
         Jauge.alerter(p)
     end
     ranger()
+    if etoiles(ped) < 1 then -- une étoile tout de suite, sans l'avertissement du jeu
+        appel("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", ped, 1)
+        log("démasqué : une étoile")
+    end
     if e.genre == "police" then
         notifier("Your cover is blown. The police know this uniform now.")
-        if etoiles(ped) < 2 then
-            appel("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", ped, 2)
-        end
         return
     end
     notifier("Your cover is blown. You will need other clothes.")
@@ -514,8 +565,6 @@ local function demasquer(ped: string, p: string?, pourquoi: string, voisins: { s
             end
         end
         log(n .. " personne(s) vous attaquent")
-    elseif vise.exports.has("police.delit") then
-        pcall(vise.exports.call, "police.delit", "impersonation", 1)
     end
 end
 
@@ -524,7 +573,6 @@ end
 local GESTES: { [string]: { number } } = {
     regard = { REGARD_DICO, REGARD_CLIP },
     police = { vise.joaat("gameplay@gestures@common@gender@cops@standing"), vise.joaat("po_neut_callout_fronthigh_r_001") },
-    gang = { vise.joaat("gameplay@gestures@amb@male@street@shover@standing"), vise.joaat("shov_ang_beckon_frontmid_lr_001") },
 }
 local function interroger(p: string, ped: string, nom: string)
     local g = GESTES[nom] or GESTES.regard
@@ -547,13 +595,11 @@ local function interroger(p: string, ped: string, nom: string)
     end
 end
 
--- Se fondre dans le décor : quand on commence à vous regarder, l'invite « BLEND IN » vous fait prendre une pose de votre
--- métier (scénarios du jeu). Le soupçon retombe, sauf si quelqu'un est vraiment sur vous. Bouger y met fin.
-local POSES: { [string]: { string } } = { -- homme, femme (certaines poses n'existent que pour les hommes)
+-- Se fondre dans le décor : l'invite « BLEND IN » est là dès qu'une animation du décor est libre tout près. Bouger y met fin.
+local POSES: { [string]: { string } } = { -- dernier recours, sur place : homme, femme
     police = { "stand_police_guard", "stand_police_guard" },
     security = { "stand_guard_unarmed", "stand_police_guard" },
     military = { "stand_guard_unarmed", "stand_police_guard" },
-    gang = { "stand_armscrossed_gangvibe", "stand_armscrossed_gangvibe" },
     staff = { "stand_clipboard_inventory", "stand_inspect" },
     construction = { "stand_clipboard_inventory", "stand_inspect" },
     medic = { "stand_clipboard_inventory", "stand_inspect" },
@@ -569,26 +615,169 @@ local function bouge(): boolean
     end)
     return ok and oui
 end
+local spot: any? = nil -- le point libre le plus proche, relu deux fois par seconde
+local spot_t = 0.0
 local function prendre_pose(ped: string)
-    local e = d
-    local pose = if e ~= nil then POSES[e.genre] else nil
-    if pose ~= nil and fondu == nil then
-        local nom = if vrai("PED::IS_PED_MALE", "h->b", ped) then pose[1] else pose[2]
-        if (appel("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped, vise.joaat(nom), -1, true, 0, -1.0, false)) then
-            fondu = { t = 0 }
-            log("pose : " .. nom)
-        end
+    local p = spot
+    if d ~= nil and p ~= nil and fondu == nil and Decor.utiliser(ped, p) then
+        fondu = { t = 0, point = p, installe = false, lache = false, facon = 1, depuis = 0, pousse = 0, fini = 0, dit = "", bouge = -9 }
+        spot = nil
+        log("se fond dans le décor")
     end
-end
-local function plus_mefiant(): number
-    local m = 0
-    for _, s in soupcons do
-        m = math.max(m, s.n)
-    end
-    return m
 end
 
 -- Le soupçon, quatre fois par seconde ------------------------------------------------------------------
+-- une jauge, mais moins sévère qu'en simple passant. Elle suit la méfiance que LE JEU donne à chaque collègue (sa liste de
+-- témoins : pleine en 1 s environ pour un passant, relevé du 30/12), dix fois plus lentement, plus ce qui trahit un faux collègue. Bien se
+-- tenir la fait vite redescendre. L'ancien calcul, à la distance seule, reste au menu le temps de comparer.
+local natif = true
+local JEU = 0.10 -- soupçon par seconde quand la méfiance du jeu est pleine
+local SEVERITE = 1.5 -- 30/12 : 50 % plus suspicieux
+local PASSE = 0.7 -- vous ne faites que passer, en marchant
+local ACTES = 0.6 -- part des actes suspects (course, accroupi, arme)
+local BAISSE_JEU = 0.15
+local vues_du_jeu: { [string]: number } = {}
+local function mefiance_du_jeu(p: string, dist: number): number
+    local v = math.clamp(nombre("PLAYER::_GET_SUSPICION_LEVEL_OF_PED", "h->f32", p), 0, 1)
+    local n = math.floor(v * 4 + 0.5)
+    if n ~= (vues_du_jeu[p] or 0) then
+        vues_du_jeu[p] = if n > 0 then n else nil
+        log(string.format("méfiance du jeu : %d %% à %.1f m", n * 25, dist))
+    end
+    return v
+end
+vise.exports.provide("infiltration.natif", function(): boolean
+    natif = not natif
+    table.clear(soupcons)
+    table.clear(vues_du_jeu)
+    Jauge.montrer("tenue", {})
+    log(if natif then "méfiance : elle suit celle du jeu" else "méfiance : notre ancienne jauge")
+    return true
+end)
+-- Boîte noire (30/12) : des policiers ont tiré sur le joueur en uniforme au commissariat de Hamlet, cause inconnue. Journal seulement.
+-- LAW::_IS_TRESPASSING_IN_ANY_AREA "h,i32->b" : 1, 2, 4 = trois sortes de zones (lu dans le code du jeu).
+local boite = ""
+local function noter(ped: string, vitesse: number, trahi: string): boolean
+    local zones = ""
+    for _, m in { 1, 2, 4 } do
+        if vrai("LAW::_IS_TRESPASSING_IN_ANY_AREA", "h,i32->b", ped, m) then
+            zones ..= " " .. m
+        end
+    end
+    local etat = "intrusion :" .. (if zones == "" then " non" else zones) .. ", vous :" .. (if trahi == "" then " rien de suspect" else trahi)
+    if etat ~= boite then
+        boite = etat
+        local x, y, z = position(ped)
+        log(string.format("boîte noire : %s, %.1f m/s, en %.0f %.0f %.0f", etat, vitesse, x or 0, y or 0, z or 0))
+    end
+    return zones ~= ""
+end
+-- La bonne tenue au bon endroit : libundercover.so le dit au jeu, qui ne vous croit plus en zone interdite. À redire chaque seconde.
+-- Les zones interdites sont celles du jeu, avec ses contours à lui : libundercover.so dit dans lesquelles vous êtes (« undercover.zones »).
+-- Chaque zone est rattachée une fois pour toutes au lieu connu le plus proche, et la tenue admise dans ce lieu ouvre toute la zone, ni plus
+-- ni moins. Avant qu'une zone soit connue, la tenue l'ouvre si vous êtes près d'un de ses lieux (sinon une seconde d'intrusion à la limite).
+local sans_lieu: { [string]: boolean } = {}
+local PORTEE_ZONE = 150
+local tous_lieux: { Zone & { r: number } } = {}
+for _, l in LIEUX do
+    local n = { nom = l[1], x = l[2], y = l[3], r = l[4], tenues = {} :: { [string]: boolean } }
+    for _, t in string.split(l[5], " ") do
+        if t ~= "gang" then
+            n.tenues[t] = true
+        end
+    end
+    table.insert(tous_lieux, n)
+end
+do -- déjà rattachées
+    local r: any = vise.storage.get("zones")
+    if type(r) == "table" then
+        for id, xy in r do
+            for _, l in tous_lieux do
+                if type(xy) == "string" and xy == string.format("%.0f %.0f", l.x, l.y) then
+                    zone_de[id] = l
+                end
+            end
+        end
+    end
+end
+local function rattacher(id: string, x: number, y: number)
+    local mieux, choisi = PORTEE_ZONE, nil
+    for _, l in tous_lieux do
+        local ecart = math.max(0, math.sqrt((x - l.x) ^ 2 + (y - l.y) ^ 2) - l.r)
+        if ecart < mieux then
+            mieux, choisi = ecart, l
+        end
+    end
+    if choisi == nil then
+        if not sans_lieu[id] then
+            sans_lieu[id] = true
+            log(string.format("zone du jeu %s : aucun lieu connu près de %.0f %.0f, elle reste interdite", id, x, y))
+        end
+        return
+    end
+    zone_de[id] = choisi
+    log(string.format("zone du jeu %s : %s (à %.0f m de son cercle)", id, choisi.nom, mieux))
+    local r: { [string]: string } = {}
+    for i, l in zone_de do
+        r[i] = string.format("%.0f %.0f", l.x, l.y)
+    end
+    pcall(vise.storage.set, "zones", r)
+end
+vise.events.on("undercover.zones", function(m: any)
+    zones_ici = {}
+    if type(m) == "table" and type(m.ids) == "string" then
+        for id in string.gmatch(m.ids, "%x+") do
+            table.insert(zones_ici, id)
+        end
+    end
+end)
+-- La bonne tenue au bon endroit : libundercover.so le dit au jeu, qui ne vous croit plus en zone interdite. À redire chaque seconde.
+local acces = { n = 0, t = 0.0, etat = "0", ici = "" }
+local MARGE = 75
+local function a_portee(e: Deguisement, x: number, y: number): boolean
+    for _, l in tous_lieux do
+        local r = l.r + MARGE
+        if l.tenues[e.genre] and (x - l.x) ^ 2 + (y - l.y) ^ 2 < r * r then
+            return true
+        end
+    end
+    return false
+end
+local function dire_acces(ped: string, dt: number)
+    local e = d
+    local etat, ici = "0", ""
+    local x, y = position(ped)
+    if e ~= nil and role ~= nil and not e.grille and x ~= nil then
+        local ouvertes, fermees = {}, {}
+        for _, id in zones_ici do
+            if zone_de[id] == nil then
+                rattacher(id, x, y)
+            end
+            local z = zone_de[id]
+            ici ..= string.format(" %s (%s)", id, if z == nil then "lieu inconnu" elseif z.tenues[e.genre] then "ouverte" else "fermée")
+            if z == nil then
+                table.insert(fermees, "-" .. id)
+            end
+        end
+        for id, z in zone_de do
+            table.insert(if z.tenues[e.genre] then ouvertes else fermees, (if z.tenues[e.genre] then "" else "-") .. id)
+        end
+        table.sort(ouvertes)
+        table.sort(fermees)
+        table.move(fermees, 1, #fermees, #ouvertes + 1, ouvertes)
+        etat = (if a_portee(e, x, y) then "1;" else "2;") .. table.concat(ouvertes, ",")
+    end
+    if ici ~= acces.ici then
+        acces.ici = ici
+        log("zones du jeu ici :" .. (if ici == "" then " aucune" else ici))
+    end
+    acces.t += dt
+    if etat ~= acces.etat or (etat ~= "0" and acces.t >= 1) then
+        acces.n = (acces.n + 1) % 100000
+        acces.t, acces.etat = 0, etat
+        pcall(vise.storage.set, "acces", acces.n .. ";" .. etat)
+    end
+end
 local function surveiller(ped: string, voisins: { string }, dt: number)
     local e = d
     if e == nil or role == nil then
@@ -607,6 +796,7 @@ local function surveiller(ped: string, voisins: { string }, dt: number)
     local acte = (if court then COURSE else 0) + (if bas then ACCROUPI else 0) + (if arme then ARME else 0) + (if vise_arme then VISE_ARME else 0)
 
     local trahi = (if court then " course" else "") .. (if bas then " accroupi" else "") .. (if arme then " arme en main" else "") .. (if vise_arme then " vise" else "")
+    local intrus = noter(ped, vitesse, trahi)
     local vus: { [string]: boolean } = {}
     for _, p in voisins do
         if not existe(p) then
@@ -620,13 +810,48 @@ local function surveiller(ped: string, voisins: { string }, dt: number)
             respecter(ped, p, i.groupe)
         end
         ouvrir(ped, i.faction)
+        if natif then
+            assourdir(p)
+        end
+        if vrai("PED::IS_PED_IN_COMBAT", "h,h->b", p, ped) then
+            local _, a = appel("PED::GET_RELATIONSHIP_BETWEEN_PEDS", "h,h->i32", p, ped)
+            log(string.format("boîte noire : attaqué par %s, groupe %08X, faction %08X, relation %s, jeu %.2f, notre soupçon %.2f, %.1f m/s, %s", i.modele, i.groupe, i.faction,
+                tostring(a), nombre("PLAYER::_GET_SUSPICION_LEVEL_OF_PED", "h->f32", p), if soupcons[p] ~= nil then soupcons[p].n else 0, vitesse, boite))
+            demasquer(ped, p, "un collègue vous attaque", voisins)
+            return
+        end
         local s = soupcons[p] or { n = 0, regarde = false, prevenu = false }
         soupcons[p] = s
         vus[p] = true
         local oui, dist, devant = voit(p, ped, if frappe then 30 else VUE_ACTE)
         local hausse = 0
-        if oui and not devant then
-            hausse = DOS
+        local jeu = if natif then mefiance_du_jeu(p, dist) else 0
+
+        if natif and oui and devant and not frappe then
+            hausse = regard_de_face(dist)
+            if a_pied and vitesse > 0.6 and vitesse < 2.4 and acte == 0 then
+                hausse *= PASSE
+            end
+            hausse = (hausse + jeu * JEU + acte * ACTES) * SEVERITE
+            if i.chef and dist <= CHEF_LOIN then
+                hausse = math.max(hausse * CHEF, if dist <= LOIN then HAUSSE_LOIN else 0)
+            end
+            if alerte > 0 then
+                hausse *= 2
+            end
+            if not a_pied then
+                hausse *= 0.3
+            end
+            if fondu ~= nil and fondu.installe then
+                hausse = if i.chef then hausse * 0.4 else -FONDU_BAISSE
+            elseif fondu ~= nil then
+                hausse *= 0.25 -- il va s'installer : il a l'air occupé (démasqué pendant ce temps le 30/12)
+            end
+            if intrus then
+                hausse = 0 -- en zone interdite, la jauge du jeu fait tout : pas de deuxième jauge par-dessus
+            end
+        elseif oui and not devant then
+            hausse = if natif then 0 else DOS
         elseif oui then
             if frappe then
                 demasquer(ped, p, "violence sous les yeux d'un collègue", voisins)
@@ -656,7 +881,7 @@ local function surveiller(ped: string, voisins: { string }, dt: number)
             e.corps = nil
             notifier("They found the body. Everyone is on edge.")
         end
-        s.n = if hausse ~= 0 then math.max(0, s.n + hausse * dt) else math.max(0, s.n - BAISSE * dt)
+        s.n = if hausse ~= 0 then math.max(0, s.n + hausse * dt) else math.max(0, s.n - (if natif then BAISSE_JEU else BAISSE) * dt)
         if s.n >= 1 then
             demasquer(ped, p, string.format("reconnu à %.1f m%s, vous :%s", dist, if i.chef then " par un chef" else "", if trahi == "" then " rien de suspect" else trahi), voisins)
             return
@@ -687,7 +912,7 @@ local function surveiller(ped: string, voisins: { string }, dt: number)
     Jauge.montrer("tenue", jauges)
     for p, s in soupcons do -- parti ou hors de vue
         if not vus[p] then
-            s.n -= BAISSE * dt
+            s.n -= (if natif then BAISSE_JEU else BAISSE) * dt
             if s.n <= 0 then
                 soupcons[p] = nil
             end
@@ -704,8 +929,9 @@ for nom in string.gmatch(DOUBLES.enfants, "%S+") do
     ENFANTS[string.upper(vise.mm3_64(nom))] = true
 end
 local lues: { [string]: any } = {} -- tenues lues ; false : introuvable
+local lues_de: { [string]: any } = {} -- le modèle qui les portait
 local a_ma_taille: { [string]: boolean } = {} -- même sexe, mais le jeu a refusé ses propres habits sur vous
-type Doublure = { cle: string, noms: { string }, p: string?, t: number, homme: boolean, ped: string }
+type Doublure = { nom: string?, cle: string, noms: { string }, p: string?, t: number, homme: boolean, ped: string }
 local doublure: Doublure? = nil
 local function renvoyer(q: Doublure)
     if q.p ~= nil then
@@ -723,7 +949,7 @@ local function faire_doublure(q: Doublure)
         log("aucune tenue équivalente pour " .. q.cle)
         return
     end
-    q.t = 0
+    q.t, q.nom = 0, nom
     troupe:spawn_async({ model = vise.mm3_64(nom), x = x, y = y, z = z + 7, heading = 0, search_radius = 3, timeout_ms = 6000,
         snap_ground = false, visible = false, invincible = true, block_non_temp_events = true, mission_entity = true, behavior = "none" }, function(p: string?, err: string?)
         if p ~= nil then
@@ -763,6 +989,7 @@ local function suivre_doublure(dt: number)
         local h, assez = Tenue.habits(l, q.homme)
         if assez then
             lues[q.cle] = l
+            lues_de[q.cle] = if q.nom ~= nil then vise.mm3_64(q.nom) else nil
             log(string.format("tenue équivalente lue pour %s : %d pièces", q.cle, #h))
             renvoyer(q)
             doublure = nil
@@ -807,12 +1034,24 @@ local travail: Travail? = nil
 local pause = 0.0
 
 local function changer(ped: string, voulu: any, copie: number?, avec_geste: boolean, fin: (string) -> ())
+    local suite = fin
+    fin = function(r: string)
+        if r == "ok" then
+            log("tenue enregistrée du personnage : " .. Tenue.enregistrer(ped, qui()))
+        end
+        suite(r)
+    end
     local j = Tenue.mettre(ped, voulu, copie, log)
     local g = avec_geste and jouer_geste(ped)
     j.attendre = avec_geste -- on ne change qu'une fois caché par la transition
     travail = { j = j, t = 0, geste = g, cache = false, fin = fin }
 end
 
+-- Vos habits, avec le chapeau et les lunettes que vous portez maintenant.
+local function a_vous(ped: string, e: Deguisement): any
+    local porte = Tenue.lire(ped)
+    return if porte == nil then e.propres else Tenue.et(Tenue.sans_tete(e.propres), Tenue.tete(porte))
+end
 local function remettre(ped: string): boolean
     local e = d
     if e == nil or travail ~= nil then
@@ -825,18 +1064,13 @@ local function remettre(ped: string): boolean
             notifier("Could not get your clothes back on. A wardrobe will do.")
         end
     end
-    -- La copie gardée par le jeu d'abord ; après un redémarrage elle n'existe plus, il reste la liste des pièces.
-    if e.copie ~= nil then
-        changer(ped, e.propres, e.copie, true, function(r: string)
-            if r == "ok" then
-                second(r)
-            else
-                changer(ped, e.propres, nil, false, second)
-            end
-        end)
-    else
-        changer(ped, e.propres, nil, true, second)
-    end
+    changer(ped, a_vous(ped, e), nil, true, function(r: string)
+        if r == "ok" or e.copie == nil then
+            second(r)
+        else -- la copie gardée par le jeu, telle quelle ; après un redémarrage elle n'existe plus
+            changer(ped, e.propres, e.copie, false, second)
+        end
+    end)
     return true
 end
 
@@ -850,10 +1084,12 @@ local function reserver(p: string)
         reserves[p] = RESERVE_S
     end
 end
+-- Le corps dépouillé porte encore ses habits : il les prête, et ne les quitte qu'une fois les prêteurs venus.
+local a_deshabiller: { p: string, lui: any, homme: boolean, t: number, q: any }? = nil
 local function rendre_corps(dt: number, tous: boolean)
     for p, reste in reserves do
-        reserves[p] = reste - dt
-        if tous or reste <= dt then
+        reserves[p] = if a_deshabiller ~= nil and a_deshabiller.p == p then math.max(reste, 5) else reste - dt
+        if tous or reserves[p] <= 0 then
             reserves[p] = nil
             if existe(p) then
                 appel("ENTITY::SET_PED_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(p))
@@ -910,33 +1146,6 @@ local function suivre_corps(dt: number)
     end
 end
 
--- Ce que chacun a sur la tête et sur le nez tant qu'il est debout : tombé, il ne l'a plus.
-local coiffes: { [string]: any } = {}
-local n_coiffes = 0
-local function noter_coiffes(voisins: { string })
-    local reste = 2 -- lectures par passage
-    for _, p in voisins do
-        if reste <= 0 then
-            return
-        end
-        if coiffes[p] == nil and existe(p) and vrai("PED::IS_PED_HUMAN", "h->b", p) and not a_terre(p) then
-            reste -= 1
-            local l = Tenue.lire(p)
-            if l ~= nil then
-                if n_coiffes >= 300 then
-                    for q in table.clone(coiffes) do
-                        if not existe(q) then
-                            coiffes[q] = nil
-                            n_coiffes -= 1
-                        end
-                    end
-                end
-                coiffes[p] = Tenue.tombables(l)
-                n_coiffes += 1
-            end
-        end
-    end
-end
 -- La tenue 0 : vos habits d'avant le premier déguisement. On y revient toujours, de la tenue 1, 2 ou 3, même si le
 -- déguisement s'est arrêté tout seul entre-temps. Elle ne change que si vous vous habillez autrement (garde-robe, boutique).
 local function cle_base(): string
@@ -966,6 +1175,10 @@ local perso_vu, depuis_perso = 0, 0.0 -- personnage joué, et depuis combien de 
 local malheur = 99.0 -- secondes depuis la dernière mort ou arrestation
 -- Plus déguisé, mais encore des morceaux d'uniforme : on les retire. Vu deux fois de suite, car le jeu habille par étapes.
 local function retirer_restes(ped: string, dt: number)
+    local okt, essai_tenue = pcall(vise.exports.call, "essai_tenue.actif") -- essai du 30/12 : l'uniforme est voulu
+    if okt and essai_tenue == true then
+        return
+    end
     restes_t += dt
     if restes_t < 1.5 then
         return
@@ -1018,6 +1231,12 @@ local function retirer_restes(ped: string, dt: number)
     end)
 end
 local function prendre(ped: string, p: string)
+    local oke, essai_en_cours = pcall(vise.exports.call, "essai_tenue.actif")
+    if oke and essai_en_cours == true then
+        log("essai d'uniforme en cours : revenez d'abord à vos habits (menu Tests)")
+        pause = 5
+        return
+    end
     local homme = vrai("PED::IS_PED_MALE", "h->b", ped)
     local moi, lui = Tenue.lire(ped), Tenue.lire(p)
     if moi == nil or lui == nil then
@@ -1030,12 +1249,8 @@ local function prendre(ped: string, p: string)
         return
     end
     local habits, assez = Tenue.habits(source, homme)
-    if not autre and coiffes[p] ~= nil then
-        local n
-        habits, n = Tenue.completer(habits, coiffes[p])
-        log(string.format("chapeau et lunettes : %d vus debout, %d remis avec la tenue", #coiffes[p], n))
-    end
-    local voulu = Tenue.composer(moi, habits)
+    habits = Tenue.sans_tete(habits)
+    local voulu = Tenue.composer(moi, Tenue.et(habits, Tenue.tete(moi)))
     if not assez or voulu == nil then
         log("pas de quoi s'habiller, rien de changé")
         return
@@ -1060,10 +1275,13 @@ local function prendre(ped: string, p: string)
     log(string.format("on prend %d pièces à %s (%s / %s, groupe %08X, faction %08X)", #habits, i.modele, i.genre, i.souche, i.groupe, i.faction))
     pris[p] = true
     reserver(p)
+    local tenue_de: any = if autre then lues_de[cle_de(info(p), homme)] else modele_de(p)
+    local preteur = Preteur.demander(tenue_de, habits, log)
     pcall(vise.exports.call, "affaires.touche", p) -- Loose Ends : vos empreintes
     changer(ped, voulu, nil, true, function(r: string)
         if r ~= "ok" then
             pris[p] = nil
+            Preteur.finir(preteur)
             if r == "rate" then -- tenue incomplète : on remet ce qu'il portait
                 changer(ped, moi, if ancien == nil then copie else nil, false, function(r2: string)
                     log("retour à la tenue d'avant : " .. r2)
@@ -1104,15 +1322,16 @@ local function prendre(ped: string, p: string)
         end
         vise.storage.set(cle_base(), { propres = Tenue.ecrire(propres), habits = Tenue.ecrire(habits), net = true })
         restes_essais, restes_vus = 0, 0
-        d = { genre = i.genre, souche = i.souche, groupe = i.groupe, faction = i.faction, habits = habits,
+        if ancien ~= nil then
+            Preteur.finir(ancien.preteur)
+        end
+        d = { preteur = preteur, tenue_de = tenue_de, genre = i.genre, souche = i.souche, groupe = i.groupe, faction = i.faction, habits = habits,
             propres = propres, copie = if ancien then ancien.copie else copie, qui = qui(), grille = false,
             x = if ancien then ancien.x else sx, y = if ancien then ancien.y else sy, z = if ancien then ancien.z else z,
             corps = p, age = 0 }
         alerte = 0
         ranger()
-        if rhabillage == nil then
-            deshabiller(p, lui, homme, 1, Tenue.copier(p))
-        end
+        a_deshabiller = { p = p, lui = lui, homme = homme, t = 0, q = preteur }
         -- Un collègue a tout vu : la tenue est grillée d'avance.
         local autres = autour(ped)
         for _, v in autres do
@@ -1357,7 +1576,7 @@ local function reprendre(ped: string, dt: number)
         return -- l'autre personnage : on attend son retour
     end
     if Tenue.part_base(habits, Tenue.lire(ped)) >= 0.6 then
-        d = { genre = r.genre, souche = r.souche, groupe = tonumber(r.groupe, 16) or 0, faction = tonumber(r.faction, 16) or 0,
+        d = { preteur = Preteur.demander(r.tenue_de, habits, log), tenue_de = r.tenue_de, genre = if r.genre == "gang" then "civil" else r.genre, souche = if r.genre == "gang" then "civil" else r.souche, groupe = tonumber(r.groupe, 16) or 0, faction = tonumber(r.faction, 16) or 0,
             habits = habits, propres = propres, copie = nil, qui = qui(), grille = r.grille == true, x = r.x, y = r.y, z = r.z, corps = nil, age = 99 }
         reprise = nil
         log("déguisement repris : " .. d.genre .. (if d.grille then " (grillé)" else ""))
@@ -1368,6 +1587,13 @@ local function reprendre(ped: string, dt: number)
         reprise = nil
         ranger()
         log("plus dans la tenue enregistrée : oubliée")
+        -- Partie enregistrée en uniforme : si le jeu n'a pas su le rendre, vous seriez à moitié habillé.
+        local porte = Tenue.lire(ped)
+        if porte ~= nil and travail == nil and not en_mission() and not select(2, Tenue.habits(porte, vrai("PED::IS_PED_MALE", "h->b", ped))) then
+            changer(ped, Tenue.et(Tenue.sans_tete(propres), Tenue.tete(porte)), nil, false, function(res: string)
+                log("à moitié habillé au chargement, vos habits : " .. res)
+            end)
+        end
     end
 end
 
@@ -1417,7 +1643,7 @@ local function faire_venir(genre: string, cote: number?, loin: number?, suite: (
     end)
     return true
 end
-for _, g in { "police", "gang", "security" } do
+for _, g in { "police", "security" } do
     vise.exports.provide("infiltration.essai_" .. g, function(): boolean
         return faire_venir(g)
     end)
@@ -1576,7 +1802,7 @@ local function apres_animation(ped: string, e: any, porte: any): string?
             return
         end
         log("tenue pas remise (" .. res .. ") : retour à la tenue 0")
-        changer(ped, e.propres, e.copie, false, function(r2: string)
+        changer(ped, a_vous(ped, e), nil, false, function(r2: string)
             log("tenue 0 : " .. r2)
             if d == e then
                 quitter("vos habits, après une animation")
@@ -1596,6 +1822,22 @@ local function a_chaque_image(dt: number)
     end
     troupe:tick(dt)
     suivre_corps(dt)
+    do
+        local x, y, z = position(ped)
+        Preteur.avancer(dt, x, y, z)
+        local a = a_deshabiller
+        if a ~= nil then
+            a.t += dt
+            local ax, ay = position(a.p)
+            local loin = x == nil or ax == nil or (ax - x) ^ 2 + (ay - y) ^ 2 > 25 ^ 2
+            if a.q == nil or a.q.fini or not existe(a.p) then
+                a_deshabiller = nil
+            elseif a.q.pret and rhabillage == nil and (loin or Transition.en_cours() or a.t < 6) then
+                a_deshabiller = nil -- jamais sous vos yeux
+                deshabiller(a.p, a.lui, a.homme, 1, Tenue.copier(a.p))
+            end
+        end
+    end
     rendre_corps(dt, false)
     Jauge.avancer(dt, existe)
     suivre_doublure(dt)
@@ -1630,7 +1872,7 @@ local function a_chaque_image(dt: number)
         end
         return
     end
-    if Transition.en_cours() and rhabillage == nil then
+    if Transition.en_cours() and rhabillage == nil and (a_deshabiller == nil or a_deshabiller.t > 4) then
         Transition.finir() -- vous êtes habillé, et le corps déshabillé : l'image revient
     end
 
@@ -1659,7 +1901,7 @@ local function a_chaque_image(dt: number)
     end
     if i ~= nil and appuye then
         retirer()
-        if i.sur == "pose" then
+        if string.sub(i.sur, 1, 5) == "pose:" then
             prendre_pose(ped)
         elseif i.sur == "habits" then
             remettre(ped)
@@ -1670,7 +1912,65 @@ local function a_chaque_image(dt: number)
     end
     if fondu ~= nil then
         fondu.t += dt
-        if role == nil or (fondu.t > 0.6 and bouge()) then
+        if not fondu.installe and vrai("PED::IS_PED_USING_ANY_SCENARIO", "h->b", ped) then
+            fondu.installe = true
+            log(string.format("installé dans le décor après %.1f s (façon %d)", fondu.t, fondu.facon))
+        elseif not fondu.installe and fondu.t - fondu.depuis > (if fondu.facon < 3 and not vrai("TASK::PED_HAS_USE_SCENARIO_TASK", "h->b", ped) then 0.5 else 8) then
+            -- Le jeu refuse en silence un point qui n'est pas pour ce personnage : on le voit à l'absence de tâche, et on passe à la suite.
+            fondu.facon += 1
+            fondu.depuis = fondu.t
+            local x, y, z = position(ped)
+            if fondu.facon == 2 and x ~= nil then
+                local _, genre = appel("TASK::_GET_SCENARIO_TYPE_OF_POINT", "h->u32", fondu.point.id)
+                log(string.format("point refusé par le jeu (genre %08X) : il cherche autour de vous", if type(genre) == "number" then u32(genre) else 0))
+                Decor.refuser(fondu.point)
+                Decor.chercher(ped, x, y, z)
+            elseif fondu.facon == 3 then
+                local pose = POSES[if d ~= nil then d.genre else ""] or POSES.security
+                local nom = if vrai("PED::IS_PED_MALE", "h->b", ped) then pose[1] else pose[2]
+                log("rien autour de vous non plus : pose du métier sur place, " .. nom)
+                appel("TASK::CLEAR_PED_TASKS", "h,b->", ped, true)
+                appel("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped, vise.joaat(nom), -1, true, 0, -1.0, false)
+            else
+                log("rien à faire à cet endroit : oublié")
+                cesser_pose(ped)
+                return
+            end
+        end
+        -- Ce qui coupe la pose (30/12 : elle ne durait qu'une seconde). Journal à chaque changement.
+        local en_pose, tache = vrai("PED::IS_PED_USING_ANY_SCENARIO", "h->b", ped), vrai("TASK::PED_HAS_USE_SCENARIO_TASK", "h->b", ped)
+        local etat = string.format("pose %s, tâche %s, stick %s", tostring(en_pose), tostring(tache), tostring(bouge()))
+        if etat ~= fondu.dit then
+            fondu.dit = etat
+            log(string.format("décor, %.1f s : %s", fondu.t, etat))
+        end
+        if bouge() then
+            fondu.bouge = fondu.t
+        end
+        fondu.fini = if fondu.installe and not en_pose and not tache then fondu.fini + dt else 0
+        if fondu.fini > 0.4 and not bouge() then
+            if fondu.t - fondu.bouge < 1 then
+                log(string.format("pose quittée après %.1f s (vous avez bougé)", fondu.t))
+                cesser_pose(ped)
+                return
+            elseif fondu.facon < 3 then
+                log("le jeu a fini la pose de lui-même : pose du métier")
+                fondu.installe, fondu.facon, fondu.fini, fondu.depuis = false, 3, 0, fondu.t
+                local pose = POSES[if d ~= nil then d.genre else ""] or POSES.security
+                appel("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped,
+                    vise.joaat(if vrai("PED::IS_PED_MALE", "h->b", ped) then pose[1] else pose[2]), -1, true, 0, -1.0, false)
+            else
+                log("le jeu a fini la pose du métier")
+                cesser_pose(ped)
+                return
+            end
+        end
+        local pousse = bouge() -- on appuie souvent en marchant : le stick doit d'abord être lâché, ou tenu longtemps
+        fondu.lache = fondu.lache or not pousse
+        fondu.pousse = if pousse then fondu.pousse + dt else 0
+        -- Pas encore installé : un petit coup de stick ne suffit pas à tout annuler (vu en jeu le 30/12, deux fois).
+        if role == nil or (fondu.lache and fondu.pousse > (if fondu.installe then 0.5 else 0.8)) or fondu.pousse > 2.5 then
+            log(string.format("pose quittée après %.1f s (%s)", fondu.t, if fondu.installe then "installé" else "pas encore installé"))
             cesser_pose(ped)
         end
     end
@@ -1733,7 +2033,6 @@ local function a_chaque_image(dt: number)
     local mission = en_mission()
     local voisins = autour(ped)
     guetter(ped, voisins)
-    noter_coiffes(voisins)
     suivre_arme(ped, voisins, pas, mission)
     local e = d
     do
@@ -1775,9 +2074,9 @@ local function a_chaque_image(dt: number)
             if Tenue.part_base(e.habits, Tenue.lire(ped)) >= 0.5 and not en_vehicule(ped) then
                 e.a_rendre = false
                 log("réapparition en uniforme : retour à la tenue 0")
-                changer(ped, e.propres, e.copie, false, function(r: string)
+                changer(ped, a_vous(ped, e), nil, false, function(r: string)
                     if r ~= "ok" and d == e and e.copie ~= nil then
-                        changer(ped, e.propres, nil, false, function(r2: string)
+                        changer(ped, e.propres, e.copie, false, function(r2: string)
                             log("tenue 0 : " .. r2)
                             if r2 == "ok" and d == e then
                                 quitter("réapparition")
@@ -1803,15 +2102,11 @@ local function a_chaque_image(dt: number)
         porte_t += pas
         depuis_remise += pas
         depuis_anim = if travail == nil and vrai("PED::IS_PED_USING_ANY_SCENARIO", "h,b->b", ped, false) then 0 else depuis_anim + pas
-        if porte_t >= 1 then
-            bloquer_chapeaux(meme)
-        end
         if meme and porte_t >= 1 then
             porte_t = 0
             local porte = Tenue.lire(ped)
             doute = if porte ~= nil and (Tenue.part_base(e.habits, porte) < 0.5 or Tenue.entamee(e.habits, porte)) then doute + 1 else 0
-            -- Chapeau, lunettes, casquette ramassée : le jeu ressort vos habits. on n'insiste pas, le déguisement
-            -- s'arrête là. Remettre la tenue de force l'avait laissé presque nu.
+            -- Garde-robe, boutique : on n'insiste pas, le déguisement s'arrête là. Un chapeau ou des lunettes n'y changent rien.
             local suite = if doute >= 2 and porte ~= nil then apres_animation(ped, e, porte) else nil
             if suite == "remise" then
                 doute = 0
@@ -1835,6 +2130,7 @@ local function a_chaque_image(dt: number)
         end
         suivre_lieu(ped, e)
         if not Transition.en_cours() then -- au noir : personne ne vous juge
+            dire_acces(ped, pas)
             surveiller(ped, voisins, pas)
         end
     end
@@ -1898,14 +2194,19 @@ local function a_chaque_image(dt: number)
     e = d
     if e ~= nil and qui() == e.qui then
         local x, y, z = position(ped)
-        -- On vous regarde et vous êtes arrêté : de quoi avoir l'air à votre place.
-        if role ~= nil and fondu == nil and POSES[e.genre] ~= nil and x ~= nil and plus_mefiant() >= 0.2
-            and nombre("ENTITY::GET_ENTITY_SPEED", "h->f32", ped) < 0.5 then
-            local cap = nombre("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
-            montrer("pose", function()
-                return Prompt.at(x - math.sin(cap) * 0.7, y + math.cos(cap) * 0.7, z, "BLEND IN")
-            end)
-            return
+        if role ~= nil and fondu == nil and x ~= nil and not court and not en_vehicule(ped) then
+            spot_t -= pas
+            if spot_t <= 0 then
+                spot_t = 0.5
+                spot = Decor.proche(x, y, z)
+            end
+            local p = spot
+            if p ~= nil then
+                montrer("pose:" .. p.id, function() -- à l'endroit de l'animation (mieux que sur le joueur)
+                    return Prompt.at(p.x, p.y, p.z + 0.9, "BLEND IN")
+                end)
+                return
+            end
         end
     end
     retirer()
@@ -1938,7 +2239,7 @@ vise.on_unload(function()
         Tenue.rendre(rhabillage.copie)
     end
     Jauge.fermer()
-    bloquer_chapeaux(false)
+    Preteur.fermer()
     finir_role("script rechargé")
     retirer()
     if d ~= nil then

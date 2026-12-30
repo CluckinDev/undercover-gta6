@@ -1,5 +1,5 @@
 name = "Undercover"
-version = "0.3.43"
+version = "0.5.18"
 author = "CluckinDev"
 description = "Take the clothes off a body and pass for one of them. Do not get too close."
 library = "libundercover.so"

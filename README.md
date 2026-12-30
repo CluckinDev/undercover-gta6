@@ -4,7 +4,11 @@
 
 A single-player mod for GTA VI on PC.
 
-<!-- Screenshots go here -->
+Inspired by the disguises of the **Hitman** games.
+
+![Take the clothes](media/1-take-clothes.gif)
+
+![Walk in](media/2-walk-in.gif)
 
 > **Work in progress.** It is playable, but some things are not solved yet. See [Still to fix](#still-to-fix).
 
@@ -12,12 +16,20 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 
 ## Features
 
-- Works with police, gangs, security, medics, firefighters, builders, the military and shop staff.
+- Works with police, security, medics, firefighters, builders, the military and shop staff.
 - They know each other: stay too close for too long and suspicion rises, on the game's own detection gauge. Leaders notice sooner and from farther away.
 - Running, crouching or drawing a weapon makes it worse. Walking and staying behind them helps.
-- Someone is looking? Stop, and **BLEND IN** gives you something to do that fits the outfit.
-- If your cover is blown, that outfit is burned. Your own clothes stay where you left them.
+- **Restricted areas are the game's own.** In the right outfit you can walk in without trespassing. Blow your cover and it counts again.
+- Someone is looking? **BLEND IN** appears near a spot where your character can lean, wait or look busy like everyone else.
+- If your cover is blown, that outfit is burned. The police put a star on you. Your own clothes stay where you left them.
 - No text on screen, and nothing happens during missions.
+
+## New in 0.5.18
+
+- Rebuilt around the game's own restricted areas and detection gauge.
+- BLEND IN uses real spots of the scenery.
+- The change of clothes is hidden by the game's rise to the sky.
+- Gang disguises and gang hideouts are gone: their clothes are now only clothes.
 
 ## Requirements
 
@@ -29,7 +41,7 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 
 ### Linux (PengVIn)
 
-1. Download `undercover-0.3.43-pengvin.zip` from the **Releases** page.
+1. Download `undercover-0.5.18-pengvin.zip` from the **Releases** page.
 2. Extract the `undercover` folder into PengVIn's `mods` folder, usually `~/.local/share/PengVIn/mods`.
 3. Turn on VISE and Undercover in PengVIn, then restart the game.
 
@@ -66,7 +78,6 @@ Fork it, take it apart, fix what bothers you, or use it as the starting point fo
 ## Credits
 
 - [GTA VI Landmarks Data](https://gtadb.org) by gtadb.org and contributors (CC BY 4.0): place positions, trimmed and adapted
-- [Perpetuity](https://github.com/wShimp/Perpetuity) (MIT): gang hideouts
 - PengVIn (GPL-3.0): `pengvin_mod.h`, the mod interface
 - [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT): the script engine this mod runs on
 
@@ -74,6 +85,6 @@ Vibe-coded with Claude, tested in the game by hand.
 
 ## Licence
 
-[GPL-3.0-or-later](LICENSE). Third-party notices are in [`licenses`](licenses).
+[GPL-3.0-or-later](LICENSE).
 
 This is an unofficial fan project, not affiliated with Rockstar Games or Take-Two Interactive. It contains no game files.
