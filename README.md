@@ -36,7 +36,7 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 
 - GTA VI **1.0.2.1**. Other versions are not supported.
 - [VISE](https://github.com/letilav0/VISE). Developed with a lightly modified 0.9.5, and not tested yet with the standard version.
-- Linux with **PengVIn**.
+- Linux with **PengVIn** for the full mod. There is a reduced Windows version: read [Windows](#windows) first.
 
 ## Install
 
@@ -48,7 +48,25 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 
 ### Windows
 
-Not supported for now. Part of this mod is a native Linux module, and it would need a Windows version of that module.
+**Experimental, reduced, and not tested yet.** The disguises should work, but the heart of the mod is missing. Part of Undercover is a native Linux module, and nobody has made a Windows version of it.
+
+| | Windows |
+|---|---|
+| Taking clothes, and getting your own back | Should work |
+| Colleagues taking you for one of them, getting suspicious, blowing your cover | Should work |
+| BLEND IN | Should work |
+| **Walking into restricted areas in the right outfit** | **Does not work** |
+| **The detection gauge** | **Does not show** |
+
+Why it matters:
+
+- **Restricted areas are the whole point of a disguise.** Without the module, the game still counts you as trespassing, even in the perfect uniform. You can pass for an officer in the street, but not walk into the police station.
+- **Without the gauge, you cannot see suspicion rise.** It still does, so your cover can be blown with no warning.
+
+I publish it anyway in case someone wants to take it further on their side. The missing part is in `undercover/src/undercover.c`: it hooks the game's own restricted area checks and its detection gauge, with the addresses for GTA VI 1.0.2.1. It would need to be ported to a Windows plugin. If you do it, please open an issue or a pull request.
+
+1. Download `undercover-0.5.18-vise-scripts.zip` from the **Releases** page.
+2. Extract it into the folder that already holds VISE's `scripts` folder, and let the folders merge.
 
 ## Settings
 
@@ -58,6 +76,7 @@ Settings are at the top of the scripts. The names and comments in the code are i
 
 ## Still to fix
 
+- On Windows, restricted areas and the detection gauge: see [Windows](#windows).
 - The game's wardrobe wheel still shows your usual outfit as the current one while you are disguised.
 - A bag taken with the clothes cannot always be removed.
 - Hats and glasses are not taken.
