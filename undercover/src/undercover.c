@@ -14,6 +14,7 @@
 #include "pengvin_mod.h"
 #include <fcntl.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -27,7 +28,14 @@
 #define RVA_APPEL 0x1A7A8Fu
 #define RVA_TEMOINS 0x1A8010u /* (liste) : +8 le joueur, +0x20 fiches, +0x28 nombre */
 #define RVA_PERMIS 0x1A8BC0u  /* (joueur) : l'arc peut-il s'afficher (menus, scènes...) */
+#define RVA_REPERES_SITE 0x1A8BC8u /* dans RVA_PERMIS : la question « World markers allumé ? » */
+#define RVA_REPERES 0x1A8C60u
 #define RVA_IMAGE 0x5360210u  /* (position) : visible à l'image */
+#define RVA_COURBE 0x40F8790u       /* (niveau, 1) : la courbe du jeu, pour les chevrons ; l'arc, lui, reçoit le niveau brut */
+#define RVA_MARQUE_SITE 0x224E2D3u /* la flèche au-dessus d'une tête demande ici sa valeur */
+#define RVA_OPACITE_SITE 0x224E2E3u /* puis son opacité */
+#define RVA_OPACITE 0x224E530u     /* (cible) : zéro pour qui n'est pas dans la liste du jeu, donc une flèche invisible */
+#define RVA_MARQUE 0x224E500u      /* (cible) : réponse du jeu, zéro pour qui n'est pas de sa liste */
 #define RVA_LIEU 0x4DC3790u   /* (position brute, position) */
 #define RVA_ANGLE 0x1A9F70u   /* (position) : radians */
 #define RVA_POLICE 0x52B2CB0u /* (indice de la personne) : bleu ou ambre */
@@ -54,6 +62,28 @@
 #define PLACES 16u
 #define LIBRE 0xFFFFFFFFu
 #define PI 3.14159265f
+/* La flèche du jeu au-dessus d'une tête (« threat indicator », réglage World markers). Le jeu la crée, la tient et l'enlève avec ces trois
+ * fonctions, à partir de la fiche d'un témoin ; nous les appelons avec une fiche à nous, au même moment que lui. La native des marques ne
+ * suffisait pas : elle ne pose pas le drapeau que le jeu met sur la personne. */
+#define RVA_CREER 0x1AC860u  /* (fiche) */
+#define RVA_TENIR 0x1ABBD0u  /* (fiche, 1) : couleur, alerte */
+#define RVA_ENLEVER 0x7DD010u /* (fiche) */
+#define HEURE 0xABBEF40u     /* données : millisecondes du jeu */
+/* Repères posés dans le monde : à chaque image, le jeu refait la liste de chaque vue (un bit par marque), puis cette fonction l'arrête et
+ * additionne les comptes. Juste avant, nous n'y laissons que ces flèches et les témoins. Vues du jeu (0x427C60) : 0 mini-carte, 1 carte,
+ * 2 monde, 3 boussole ; seule la 2 est touchée. (Avant 0.7.2, nous triions par erreur la copie de l'image d'avant.) */
+#define RVA_FIN 0x10C0FD0u       /* (tenancier des marques) */
+#define VUE_MONDE 0xCD8u
+#define COMPTE_MONDE 0x1020u     /* remis à zéro à chaque image ; les comptes des équipes s'y ajoutent ensuite */
+#define VUE_OCTETS 0x1A0u
+#define MARQUES 0x7BC6828u
+#define BASE_MENACE 0x94B56F02u  /* BLIP_STYLE_THREAT_INDICATOR */
+#define STYLES_VISE 0x4D535400u  /* styles ajoutés par les scripts : un numéro de place ; celui de l'icône « Witness » nous est donné par le script */
+#define EST_ROLE(f) ((f) == 0xA0ED772Au || (f) == 0xE793A75Au || (f) == 0x318C617Cu) /* COP, COP_PERSISTENT, ENEMY : un témoin policier garde son rond hors du monde */
+/* Invites du jeu (PICK UP, et celles de nos mods) : elles passent par la même liste. BLIP_STYLE_INTERACTION_CIRCLE, sa version
+ * indisponible, et l'objet à prendre. Les masquer faisait disparaître toutes les invites. */
+#define EST_INVITE(f) ((f) == 0x4A05FDF3u || (f) == 0x21808E98u || (f) == 0xE6E765A4u)
+#define NT 48
 static const struct { uint32_t rva; uint8_t code[12]; } SIGNES[] = {
     {0x1A7A8C, {0x48, 0x89, 0xF9, 0xE8, 0x7C, 0x05, 0x00, 0x00, 0x48, 0x89, 0xF9, 0xE8}},
     {RVA_TEMOINS, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53}},
@@ -114,6 +144,84 @@ static void rendre(uint64_t arc, int i) {
     arcs[i].ped = 0;
 }
 
+/* Nos flèches ; touchées par le crochet seulement. */
+static _Alignas(16) struct { uint8_t f[0x100]; uint64_t ped; } marques[MAX];
+static bool creer_ok;
+static uint32_t n_creees, style_temoin;
+static uint64_t vus_jeu[NT]; /* la liste de témoins du jeu : leurs repères restent */
+typedef void(MS *fn_fiche1)(void *);
+typedef void(MS *fn_fiche2)(void *, uint32_t);
+
+/* Référence d'une personne, comme le jeu la range dans ses fiches. */
+static uint32_t reference(uint64_t ped) {
+    const uint64_t t = LIRE(uint64_t, hote->title_base + PERSONNES);
+    if (!t) return 0x1FFFF;
+    const uint64_t base = LIRE(uint64_t, t), gens = LIRE(uint64_t, t + 0x28);
+    const uint32_t taille = LIRE(uint32_t, t + 8);
+    if (!base || !gens || !taille || ped < base || (ped - base) % taille) return 0x1FFFF;
+    const uint64_t i = (ped - base) / taille;
+    if (i >= LIRE(uint32_t, t + 0xC) || i >= 0x1FFFF) return 0x1FFFF;
+    return (uint32_t)i | (LIRE(uint32_t, gens + 4 * i) & 0x7FE0000u);
+}
+static void oublier(int i) {
+    if (marques[i].f[0x92] & 4) F(fn_fiche1, RVA_ENLEVER)(marques[i].f);
+    memset(&marques[i], 0, sizeof marques[i]);
+}
+/* Le jeu a-t-il sa propre flèche sur cette personne ? */
+static bool deja_flechee(uint64_t liste, uint64_t ped) {
+    const uint64_t t = LIRE(uint64_t, hote->title_base + PERSONNES), fiches = LIRE(uint64_t, liste + 0x20);
+    const uint16_t n = LIRE(uint16_t, liste + 0x28);
+    if (!t || !fiches) return false;
+    for (uint16_t i = 0; i < n; i++) {
+        const uint64_t f = LIRE(uint64_t, fiches + 8u * i);
+        if (f && (LIRE(uint8_t, f + 0x92) & 4)
+            && LIRE(uint64_t, t) + (uint64_t)(LIRE(uint32_t, f + 0x20) & 0x1FFFF) * LIRE(uint32_t, t + 8) == ped) return true;
+    }
+    return false;
+}
+static void tenir_fleche(uint64_t liste, int i, uint64_t p, float v, bool visible) {
+    if (marques[i].ped && marques[i].ped != p) oublier(i);
+    if (!p) return;
+    if (deja_flechee(liste, p)) { /* la sienne remplace la nôtre : elle est à lui, on n'y touche plus */
+        memset(&marques[i], 0, sizeof marques[i]);
+        return;
+    }
+    if (!visible || v <= 0) {
+        if (marques[i].ped) oublier(i);
+        return;
+    }
+    uint8_t *f = marques[i].f;
+    if (!marques[i].ped) {
+        const uint32_t ref = reference(p), libre = LIBRE;
+        if (ref == 0x1FFFF) return;
+        memcpy(f + 0x20, &ref, 4);
+        memcpy(f + 0x8C, &libre, 4);
+        marques[i].ped = p;
+    }
+    if (v >= 0.995f && !(f[0x91] & 0x40)) { /* certain : la couleur d'alerte du jeu */
+        memcpy(f + 0x7C, (const void *)(hote->title_base + HEURE), 4);
+        f[0x91] |= 0x40;
+    } else if (v < 0.9f) f[0x91] &= (uint8_t)~0x40;
+    if (f[0x92] & 4) F(fn_fiche2, RVA_TENIR)(f, 1);
+    else {
+        F(fn_fiche1, RVA_CREER)(f);
+        if (f[0x92] & 4) __atomic_add_fetch(&n_creees, 1, __ATOMIC_RELAXED);
+    }
+}
+static void noter_temoins(uint64_t liste) {
+    const uint64_t t = LIRE(uint64_t, hote->title_base + PERSONNES), fiches = LIRE(uint64_t, liste + 0x20);
+    const uint16_t n = fiches && t ? LIRE(uint16_t, liste + 0x28) : 0;
+    for (uint16_t i = 0; i < NT; i++) {
+        uint64_t p = 0;
+        if (i < n) {
+            const uint64_t f = LIRE(uint64_t, fiches + 8u * i);
+            const uint32_t k = f ? LIRE(uint32_t, f + 0x20) & 0x1FFFF : 0x1FFFF;
+            if (k != 0x1FFFF) p = LIRE(uint64_t, t) + (uint64_t)k * LIRE(uint32_t, t + 8);
+        }
+        __atomic_store_n(&vus_jeu[i], p, __ATOMIC_RELAXED);
+    }
+}
+
 /* Le jeu montre-t-il déjà l'arc de cette personne ? */
 static bool deja_montre(uint64_t liste, uint64_t ped) {
     const uint64_t t = LIRE(uint64_t, hote->title_base + PERSONNES), fiches = LIRE(uint64_t, liste + 0x20);
@@ -137,6 +245,7 @@ static void apres(uintptr_t u, pengvin_regs_t *r) {
         arc_vu = arc;
         for (int i = 0; i < MAX; i++) arcs[i].place = LIBRE, arcs[i].ped = 0;
     }
+    noter_temoins(liste);
     int permis = -1;
     for (int i = 0; i < MAX; i++) {
         const uint64_t p = __atomic_load_n(&peds[i], __ATOMIC_ACQUIRE);
@@ -144,11 +253,16 @@ static void apres(uintptr_t u, pengvin_regs_t *r) {
         float v;
         memcpy(&v, &brut, 4);
         if (arcs[i].ped && arcs[i].ped != p) rendre(arc, i);
-        if (!p || LIRE(uint8_t, p + 0x30) != 3) continue; /* 3 : une personne */
+        if (!p || LIRE(uint8_t, p + 0x30) != 3) { /* 3 : une personne */
+            if (creer_ok) tenir_fleche(liste, i, 0, 0, false);
+            continue;
+        }
         if (permis < 0) permis = F(fn_permis, RVA_PERMIS)(joueur);
         _Alignas(16) float ici[4], lieu[4];
         memcpy(ici, (const void *)(p + 0x70), 16);
-        if (!permis || v <= 0 || F(fn_image, RVA_IMAGE)(ici) || deja_montre(liste, p)) {
+        const bool a_l_image = F(fn_image, RVA_IMAGE)(ici);
+        if (creer_ok) tenir_fleche(liste, i, p, v, a_l_image); /* à l'image : la flèche ; hors de l'image : l'arc */
+        if (!permis || v <= 0 || a_l_image || deja_montre(liste, p)) {
             rendre(arc, i);
             continue;
         }
@@ -170,11 +284,124 @@ static void apres(uintptr_t u, pengvin_regs_t *r) {
             if (arcs[i].angle > PI) arcs[i].angle -= 2 * PI;
             if (arcs[i].angle < -PI) arcs[i].angle += 2 * PI;
         }
-        F(fn_montrer, RVA_MONTRER)(arc, arcs[i].place, F(fn_police, RVA_POLICE)(LIRE(uint32_t, p + 0x9C)), 0, v,
+        F(fn_montrer, RVA_MONTRER)(arc, arcs[i].place, F(fn_police, RVA_POLICE)(LIRE(uint32_t, p + 0x9C)), v >= 0.995f, v,
                                    arcs[i].angle * 57.2957764f + 90);
         __atomic_or_fetch(&demandes, 1u << i, __ATOMIC_RELAXED);
     }
     __atomic_store_n(&occupe, 0, __ATOMIC_RELEASE);
+}
+
+/* La flèche du jeu au-dessus d'une personne (r13 : la marque, +0xB0 : sa cible). Pour les nôtres, notre valeur ; les autres gardent celle
+ * du jeu. Les compteurs disent au journal si le jeu dessine bien nos marques. */
+typedef uint64_t(MS *fn_cible)(uint64_t);
+typedef float(MS *fn_courbe)(float, uint8_t);
+static bool courbe_ok;
+static uint32_t fleches, fleches_nous, n_opaques;
+static int notre(const pengvin_regs_t *r) {
+    const uint64_t o = r->r13 ? LIRE(uint64_t, r->r13 + 0xB0) : 0;
+    if (!o) return -1;
+    const uint64_t p = ((fn_cible)LIRE(uint64_t, LIRE(uint64_t, o) + 0xB8))(o); /* comme la fonction du jeu */
+    for (int i = 0; p && i < MAX; i++)
+        if (__atomic_load_n(&peds[i], __ATOMIC_ACQUIRE) == p) return i;
+    return -1;
+}
+static void fleche(uintptr_t u, pengvin_regs_t *r) {
+    (void)u;
+    __atomic_add_fetch(&fleches, 1, __ATOMIC_RELAXED);
+    const int i = notre(r);
+    if (i < 0) return;
+    const uint32_t brut = __atomic_load_n(&valeurs[i], __ATOMIC_RELAXED);
+    float v;
+    memcpy(&v, &brut, 4);
+    if (courbe_ok) v = F(fn_courbe, RVA_COURBE)(v, 1); /* comme le jeu */
+    memcpy(&r->xmm[0][0], &v, 4);
+    __atomic_add_fetch(&fleches_nous, 1, __ATOMIC_RELAXED);
+}
+static void opacite(uintptr_t u, pengvin_regs_t *r) {
+    (void)u;
+    const int i = notre(r);
+    const float un = 1;
+    if (i < 0 || !__atomic_load_n(&valeurs[i], __ATOMIC_RELAXED)) return;
+    memcpy(&r->xmm[0][0], &un, 4);
+    if (!__atomic_exchange_n(&n_opaques, 1, __ATOMIC_RELAXED)) LOG(hote, PENGVIN_LOG_INFO, "flèche : rendue visible");
+}
+
+/* Croix bas tenue : le jeu montre exprès tous ses repères dans le monde ; on les lui laisse, et encore un peu après.
+ * Un appui bref, ou avec Rond, L1 ou R1 (Rond + croix bas : s'allonger), ne compte pas. */
+#define APPUI_MS 200
+#define RESTE_MS 1500
+static int64_t bas_depuis[8], montre_jusque;
+static uint32_t n_montres;
+static int64_t maintenant(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+static uint32_t manette(uintptr_t u, uint32_t place, bool la, pengvin_pad_t *pad) {
+    (void)u;
+    if (place >= 8) return 0;
+    if (!la || !pad || !(pad->buttons & PENGVIN_PAD_DPAD_DOWN) || pad->buttons & (PENGVIN_PAD_B | PENGVIN_PAD_LEFT_SHOULDER | PENGVIN_PAD_RIGHT_SHOULDER)) {
+        bas_depuis[place] = 0;
+        return 0;
+    }
+    const int64_t t = maintenant();
+    if (!bas_depuis[place]) bas_depuis[place] = t;
+    if (t - bas_depuis[place] < APPUI_MS) return 0;
+    if (__atomic_exchange_n(&montre_jusque, t + RESTE_MS, __ATOMIC_RELAXED) < t) __atomic_add_fetch(&n_montres, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+
+/* Avant l'arrêt des listes (rcx : le tenancier des marques). */
+static uint32_t caches, gardes;
+/* Pour le journal : les styles de repères rencontrés ici, et ce qu'on en a fait. Écrits une fois chacun. */
+#define NS 64
+static uint32_t styles_vus[NS], n_styles, styles_dits;
+static uint8_t styles_gardes[NS];
+static void noter_style(uint32_t f, bool garde) {
+    const uint32_t n = __atomic_load_n(&n_styles, __ATOMIC_RELAXED);
+    for (uint32_t i = 0; i < n; i++)
+        if (styles_vus[i] == f && styles_gardes[i] == garde) return;
+    if (n >= NS) return;
+    styles_vus[n] = f;
+    styles_gardes[n] = garde;
+    __atomic_store_n(&n_styles, n + 1, __ATOMIC_RELEASE);
+}
+static void copie(uintptr_t u, pengvin_regs_t *r) {
+    (void)u;
+    if (__atomic_load_n(&montre_jusque, __ATOMIC_RELAXED) > maintenant()) return;
+    const uint64_t t = LIRE(uint64_t, hote->title_base + MARQUES);
+    if (!r->rcx || !t) return;
+    const uint64_t base = LIRE(uint64_t, t);
+    const uint32_t taille = LIRE(uint32_t, t + 8), total = LIRE(uint32_t, t + 0xC);
+    if (!base || taille != 0x150) return;
+    uint32_t *mots = (uint32_t *)(r->rcx + VUE_MONDE), nc = 0, ng = 0;
+    for (uint32_t m = 0; m < VUE_OCTETS / 4; m++) {
+        for (uint32_t reste = mots[m]; reste; reste &= reste - 1) {
+            const uint32_t b = (uint32_t)__builtin_ctz(reste), i = m * 32 + b;
+            bool garder = false;
+            uint32_t style = 0;
+            if (i < total) {
+                const uint64_t q = base + (uint64_t)i * taille;
+                const uint32_t f = LIRE(uint32_t, q + 0x88);
+                style = f;
+                garder = f == BASE_MENACE || EST_INVITE(f) || (f & 0xFFFFFF00u && f == __atomic_load_n(&style_temoin, __ATOMIC_RELAXED));
+                const uint64_t o = garder || EST_ROLE(f) ? 0 : LIRE(uint64_t, q + 0xB0);
+                if (o) {
+                    const uint64_t p = ((fn_cible)LIRE(uint64_t, LIRE(uint64_t, o) + 0xB8))(o);
+                    for (int k = 0; p && k < NT && !garder; k++) garder = __atomic_load_n(&vus_jeu[k], __ATOMIC_RELAXED) == p;
+                }
+            }
+            noter_style(style, garder);
+            if (garder) ng++;
+            else {
+                mots[m] &= ~(1u << b);
+                nc++;
+            }
+        }
+    }
+    *(int32_t *)(r->rcx + COMPTE_MONDE) -= (int32_t)nc; /* le total du jeu tombe juste */
+    __atomic_store_n(&caches, nc, __ATOMIC_RELAXED);
+    __atomic_store_n(&gardes, ng, __ATOMIC_RELAXED);
 }
 
 typedef uint64_t(MS *fn_fiche)(uint32_t);
@@ -304,6 +531,11 @@ static void lire(void) {
             }
         }
     }
+    q = strstr(f, "\"temoin\":\""); /* "s<numéro>" */
+    if (q && q[10] == 's') {
+        const uint32_t v = (uint32_t)strtoul(q + 11, NULL, 10);
+        __atomic_store_n(&style_temoin, (v & 0xFFFFFF00u) == STYLES_VISE ? v : 0, __ATOMIC_RELAXED);
+    }
     if (premiere) { /* écrit avant ce lancement : ces personnages n'existent plus */
         premiere = false;
         return;
@@ -374,6 +606,25 @@ static void tick(uintptr_t user, uint32_t frame, double dt, bool joueur_pret) {
     if ((acces_note += dt) >= 5) {
         const uint32_t k = __atomic_exchange_n(&reponses, 0, __ATOMIC_RELAXED), v = __atomic_exchange_n(&limites, 0, __ATOMIC_RELAXED);
         acces_note = 0;
+        const uint32_t fl = __atomic_exchange_n(&fleches, 0, __ATOMIC_RELAXED), fn = __atomic_exchange_n(&fleches_nous, 0, __ATOMIC_RELAXED);
+        const uint32_t cr = __atomic_exchange_n(&n_creees, 0, __ATOMIC_RELAXED);
+        static uint32_t dit_c, dit_g;
+        const uint32_t vc = __atomic_load_n(&caches, __ATOMIC_RELAXED), vg = __atomic_load_n(&gardes, __ATOMIC_RELAXED);
+        for (const uint32_t n = __atomic_load_n(&n_styles, __ATOMIC_ACQUIRE); styles_dits < n; styles_dits++) {
+            char t[80];
+            const int l = snprintf(t, sizeof t, "monde : style %08X %s", styles_vus[styles_dits], styles_gardes[styles_dits] ? "gardé" : "caché");
+            hote->log(hote->ctx, PENGVIN_LOG_INFO, (pengvin_utf8_t){(const uint8_t *)t, (size_t)l});
+        }
+        const uint32_t nm = __atomic_exchange_n(&n_montres, 0, __ATOMIC_RELAXED);
+        if (nm) LOG(hote, PENGVIN_LOG_INFO, "monde : croix bas tenue, tous les repères du jeu rendus");
+        if (n_suivis || cr || vc != dit_c || vg != dit_g) {
+            dit_c = vc;
+            dit_g = vg;
+            char t[200];
+            const int l = snprintf(t, sizeof t, "flèche : %u dessin(s) en 5 s, dont %u pour nos %d personne(s) ; %u créée(s) ; monde : %u repère(s) gardé(s), %u caché(s)",
+                                   fl, fn, n_suivis, cr, __atomic_load_n(&gardes, __ATOMIC_RELAXED), __atomic_load_n(&caches, __ATOMIC_RELAXED));
+            hote->log(hote->ctx, PENGVIN_LOG_INFO, (pengvin_utf8_t){(const uint8_t *)t, (size_t)l});
+        }
         if (k) {
             char t[96];
             const int l = snprintf(t, sizeof t, "accès : %u question(s) du jeu en 5 s, dont %u sans zone sur la fiche", k, v);
@@ -441,6 +692,13 @@ static void brancher_acces(void) {
     else LOG(hote, PENGVIN_LOG_WARN, "accès : pas branché");
 }
 
+/* Le réglage « World markers » éteint cache aussi l'arc de méfiance. Ici seulement (permission de l'arc), on répond qu'il est allumé :
+ * les autres repères du jeu gardent votre réglage, et l'arc ne vient toujours que si quelqu'un se méfie. */
+static void reperes(uintptr_t u, pengvin_regs_t *r) {
+    (void)u;
+    r->rax |= 1;
+}
+
 static void brancher(void) {
     bool connu = hote->hooks.stage_call != NULL;
     for (size_t i = 0; connu && i < sizeof SIGNES / sizeof *SIGNES; i++) {
@@ -455,6 +713,34 @@ static void brancher(void) {
     for (int i = 0; i < MAX; i++) arcs[i].place = LIBRE;
     branche = hote->hooks.stage_call(hote->hooks.ctx, hote->title_base + RVA_APPEL, hote->title_base + RVA_TEMOINS, NULL,
                                      apres, 0, &toujours, false);
+    static const uint8_t REPERES[] = {0x8A, 0x05, 0x4A, 0x8C, 0xB8, 0x06, 0x24, 0x01, 0xC3}, APPEL[] = {0xE8, 0x93, 0x00, 0x00, 0x00};
+    if (est(RVA_REPERES, REPERES, sizeof REPERES) && est(RVA_REPERES_SITE, APPEL, sizeof APPEL)
+        && hote->hooks.stage_call(hote->hooks.ctx, hote->title_base + RVA_REPERES_SITE, hote->title_base + RVA_REPERES, NULL, reperes, 0, &toujours, false))
+        LOG(hote, PENGVIN_LOG_INFO, "jauge : visible même sans World markers");
+    else LOG(hote, PENGVIN_LOG_WARN, "jauge : World markers doit rester allumé");
+    static const uint8_t SITE[] = {0xE8, 0x28, 0x02, 0x00, 0x00}, MARQUE[] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0xFF, 0x90, 0xB8};
+    if (est(RVA_MARQUE_SITE, SITE, sizeof SITE) && est(RVA_MARQUE, MARQUE, sizeof MARQUE)
+        && hote->hooks.stage_call(hote->hooks.ctx, hote->title_base + RVA_MARQUE_SITE, hote->title_base + RVA_MARQUE, NULL, fleche, 0, &toujours, false))
+        LOG(hote, PENGVIN_LOG_INFO, "flèche : branchée");
+    else LOG(hote, PENGVIN_LOG_WARN, "flèche : pas branchée");
+    static const uint8_t COURBE[] = {0x84, 0xD2, 0x0F, 0x84, 0x45, 0x01, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x0D, 0xEC, 0x17, 0x06, 0x02};
+    courbe_ok = est(RVA_COURBE, COURBE, sizeof COURBE);
+    LOG(hote, courbe_ok ? PENGVIN_LOG_INFO : PENGVIN_LOG_WARN, courbe_ok ? "flèche : courbe du jeu" : "flèche : courbe du jeu non reconnue, niveau brut");
+    static const uint8_t SITE2[] = {0xE8, 0x48, 0x02, 0x00, 0x00};
+    if (est(RVA_OPACITE_SITE, SITE2, sizeof SITE2) && est(RVA_OPACITE, MARQUE, sizeof MARQUE)
+        && hote->hooks.stage_call(hote->hooks.ctx, hote->title_base + RVA_OPACITE_SITE, hote->title_base + RVA_OPACITE, NULL, opacite, 0, &toujours, false))
+        LOG(hote, PENGVIN_LOG_INFO, "flèche : opacité branchée");
+    else LOG(hote, PENGVIN_LOG_WARN, "flèche : opacité pas branchée");
+    static const uint8_t CREER[] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE, 0x8A, 0x89},
+        TENIR[] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xD3, 0x8B, 0x51, 0x20, 0x48, 0x81, 0xFA},
+        ENLEVER[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8A, 0x99, 0x92, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE},
+        FIN[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x01, 0x48, 0x89, 0xCE, 0xFF, 0x50, 0x48, 0x8B, 0x4E, 0x40};
+    creer_ok = branche && est(RVA_CREER, CREER, sizeof CREER) && est(RVA_TENIR, TENIR, sizeof TENIR) && est(RVA_ENLEVER, ENLEVER, sizeof ENLEVER);
+    if (creer_ok) LOG(hote, PENGVIN_LOG_INFO, "flèche : créée comme le jeu");
+    else LOG(hote, PENGVIN_LOG_WARN, "flèche : fonctions du jeu non reconnues");
+    if (est(RVA_FIN, FIN, sizeof FIN) && hote->hooks.stage_entry(hote->hooks.ctx, hote->title_base + RVA_FIN, FIN, 5, copie, NULL, 0, &toujours))
+        LOG(hote, PENGVIN_LOG_INFO, "monde : seuls les flèches, les témoins et les invites restent");
+    else LOG(hote, PENGVIN_LOG_WARN, "monde : repères laissés au jeu");
     if (branche) LOG(hote, PENGVIN_LOG_INFO, "jauge : branchée");
     else LOG(hote, PENGVIN_LOG_WARN, "jauge : branchement refusé, pas de jauge");
 }
@@ -488,6 +774,7 @@ bool pengvin_mod_entry(const pengvin_host_api_t *h, pengvin_mod_callbacks_t *cb)
     }
     cb->tick = tick;
     cb->shutdown = arret;
+    cb->on_gamepad = manette;
     LOG(h, PENGVIN_LOG_INFO, "scripts confiés à VISE");
     return true;
 }
