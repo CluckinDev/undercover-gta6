@@ -73,7 +73,7 @@ I play on Linux and have not tested the Windows plugin myself.
 
 ### Windows
 
-**New.** Played with Suspect Classic; LARP-based runners are not tested yet. Undercover also needs its native part on Windows: `undercover.asi`, a VISE plugin that does what the Linux module does (restricted areas and the detection gauge). It runs inside VISE, so it is meant for every runner that can load VISE plugins, such as Suspect Classic and the LARP-based ones. VISE needs to support game hooks (plugin ABI 1.6 or newer; checked with 0.9.10).
+**New.** Solilord played it with Suspect Classic and the 0.5.18 scripts; since then, only offline tests have run. LARP-based runners are not tested yet. Undercover also needs its native part on Windows: `undercover.asi`, a VISE plugin that does what the Linux module does (restricted areas and the detection gauge). It runs inside VISE, so it is meant for every runner that can load VISE plugins, such as Suspect Classic and the LARP-based ones. VISE needs to support game hooks (plugin ABI 1.6 or newer; checked with 0.9.10).
 
 1. Build `undercover.asi`: run `windows\build.cmd test` with Visual Studio 2022 (C++ tools) installed.
 2. Copy `windows\build\undercover.asi` into VISE's `plugins` folder.
