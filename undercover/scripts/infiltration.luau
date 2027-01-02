@@ -15,7 +15,8 @@
 local Prompt = require("prompt_helpers")
 local Liste = require("invite_liste")
 local Transition = require("infiltration_transition")
-local Sac = require("infiltration_sac")
+local Sac: any = require("infiltration_sac")
+Sac.coffre = require("infiltration_coffre") -- rangé ici : Luau limite le nombre de variables du script
 local DOUBLES = require("infiltration_doubles")
 local NpcDirector = require("npc_director")
 local Tenue = require("infiltration_tenue")
@@ -1602,7 +1603,7 @@ function creer_au_corps(corps: string): number?
     if not ok or type(id) ~= "number" or id == 0 then
         return nil
     end
-    Prompt.set_text(id, "TAKE CLOTHES")
+    Prompt.set_text(id, Liste.texte("Take clothes"))
     for _, v in VARIANTES_CORPS do
         appel("PLAYER::_ADD_INTERACTION_OPTION_FLAG", "i32,u32->", id, v)
     end
@@ -2341,8 +2342,29 @@ local function a_chaque_image(dt: number)
                 log("invite du sac")
             end
             montrer("habits", function()
-                return Prompt.at(s.x, s.y, s.z - 0.6, "TAKE YOUR CLOTHES BACK")
+                return Prompt.at(s.x, s.y, s.z - 0.6, Liste.texte("Take your clothes back"))
             end)
+            return
+        end
+        -- Coffre ouvert d'une de vos voitures : comme au sac. Le bouton habituel y est au jeu : notre ligne va dans sa liste.
+        local c = if corps == nil and s.age > 3 and not court and x ~= nil then Sac.coffre.ici(x, y, z) else nil
+        if c ~= nil then
+            local i2 = invite
+            if i2 ~= nil and i2.sur == "habits" and (not i2.liste or Liste.existe(i2.id)) then
+                return
+            end
+            retirer()
+            log("invite du coffre")
+            local id, err = Liste.creer(Liste.texte("Take your clothes back"), CROIX_LISTE)
+            if id ~= nil then
+                invite = { id = id, sur = "habits", liste = true, libre = false }
+                invite_t = 0
+            else
+                log("invite de la liste impossible : " .. tostring(err))
+                montrer("habits", function()
+                    return Prompt.at(c.x, c.y, c.z + 0.3, Liste.texte("Take your clothes back"))
+                end)
+            end
             return
         end
     end
@@ -2363,7 +2385,7 @@ local function a_chaque_image(dt: number)
     if corps ~= nil and not court then
         if invite == nil or invite.sur ~= corps or not invite.liste or not Liste.existe(invite.id) then
             retirer()
-            local id, err = Liste.creer("TAKE CLOTHES", CROIX_LISTE)
+            local id, err = Liste.creer(Liste.texte("Take clothes"), CROIX_LISTE)
             if id ~= nil then
                 invite = { id = id, sur = corps, liste = true, libre = false }
                 invite_t = 0

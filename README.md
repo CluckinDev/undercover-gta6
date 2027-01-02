@@ -27,7 +27,9 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 - **Restricted areas are the game's own.** In the right outfit you can walk in without trespassing. Blow your cover and it counts again.
 - Someone is looking? With [Animations](https://github.com/CluckinDev/animations-gta6), use **Nearby spot** to lean, wait or look busy like everyone else.
 - If your cover is blown, that outfit is burned. The police put a star on you. Your own clothes stay where you left them.
+- You can also change back at the open trunk of the last car you drove, or of one of your own cars.
 - No text on screen, and nothing happens during missions.
+- The prompts follow the game's language: English, German, French, Italian, Spanish, Portuguese, Polish, Russian, Korean, Japanese and Chinese. The texts are in `undercover/scripts/lib/infiltration_langue.luau`.
 
 ## Works with
 
@@ -89,6 +91,7 @@ I publish it anyway in case someone wants to take it further on their side. The 
 
 Settings are at the top of the scripts. The names and comments in the code are in French.
 
+- `undercover/scripts/lib/undercover_settings.luau`: Turn your own clothes at the open trunk of a car on or off, and choose which cars count.
 - `undercover/scripts/infiltration.luau`: Distances, how fast suspicion rises and falls, and what makes it worse.
 
 ## Still to fix
