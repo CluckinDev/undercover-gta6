@@ -2,7 +2,9 @@
 -- La vigilance à l'image, toute au jeu : sa petite flèche au-dessus de la tête de qui se méfie (réglage World markers), et l'arc
 -- autour du centre pour qui est hors de l'image. Ici, on ne donne que les valeurs ; libundercover.so fait le reste avec les
 -- fonctions du jeu (bleu pour un policier, ambre sinon, couleur d'alerte à 100).
-local Jauge = {}
+local Pont = require("infiltration_pont")
+
+local Jauge = { dire = Pont.dire }
 
 local MAX = 6
 local ALERTE_S = 3.0
@@ -112,7 +114,7 @@ function Jauge.avancer(dt: number, existe: (string) -> boolean)
     if texte ~= dernier or (texte ~= "" and silence >= 1) then
         dernier, silence = texte, 0
         compteur = (compteur + 1) % 100000
-        pcall(vise.storage.set, "jauge", compteur .. ";" .. texte)
+        Pont.dire("jauge", compteur .. ";" .. texte)
     end
 end
 

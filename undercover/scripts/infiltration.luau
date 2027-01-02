@@ -910,7 +910,7 @@ local function dire_acces(ped: string, dt: number)
     if etat ~= acces.etat or (etat ~= "0" and acces.t >= 1) then
         acces.n = (acces.n + 1) % 100000
         acces.t, acces.etat = 0, etat
-        pcall(vise.storage.set, "acces", acces.n .. ";" .. etat)
+        Jauge.dire("acces", acces.n .. ";" .. etat)
     end
 end
 -- Courant coupé par WAiNK IT 2.0 : la nuit, ou à l'intérieur, on vous reconnaît bien moins vite ; de tout près, à peine moins.

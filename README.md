@@ -61,7 +61,7 @@ Optional: each mod also runs on its own.
 
 - GTA VI **1.0.2.1**. Other versions are not supported.
 - [VISE](https://github.com/letilav0/VISE) **0.9.5 or newer**. Developed with a lightly modified 0.9.5. Everything the mod asks of VISE also exists in 1.3.0, the latest version, but it has not been tested with it in the game.
-- Linux with **PengVIn** for the full mod. There is a reduced Windows version: read [Windows](#windows) first.
+- Linux with **PengVIn**, or Windows with a runner that loads VISE plugins: read [Windows](#windows) first.
 
 ## Install
 
@@ -73,25 +73,16 @@ Optional: each mod also runs on its own.
 
 ### Windows
 
-**Experimental, reduced, and not tested yet.** The disguises should work, but the heart of the mod is missing. Part of Undercover is a native Linux module, and nobody has made a Windows version of it.
+**New.** Played with Suspect Classic; LARP-based runners are not tested yet. Undercover also needs its native part on Windows: `undercover.asi`, a VISE plugin that does what the Linux module does (restricted areas and the detection gauge). It runs inside VISE, so it is meant for every runner that can load VISE plugins, such as Suspect Classic and the LARP-based ones. VISE needs to support game hooks (plugin ABI 1.6 or newer; checked with 0.9.10).
 
-| | Windows |
-|---|---|
-| Taking clothes, and getting your own back | Should work |
-| Colleagues taking you for one of them, getting suspicious, blowing your cover | Should work |
-| Blending in with Animations | Should work |
-| **Walking into restricted areas in the right outfit** | **Does not work** |
-| **The detection gauge and the arrows** | **Does not show** |
+1. Build `undercover.asi`: run `windows\build.cmd test` with Visual Studio 2022 (C++ tools) installed.
+2. Copy `windows\build\undercover.asi` into VISE's `plugins` folder.
+3. Copy the contents of `undercover\scripts` into VISE's `scripts` folder next to it, and let the folders merge.
+4. Restart the game. `vise.log` then says `[Undercover] restricted areas: ready, gauge: ready`.
 
-Why it matters:
+**Not on Windows yet:** the arrows above people's heads, new in 0.8.3. The gauge shows people who are off screen; someone suspicious in front of you turns to you, but gets no arrow.
 
-- **Restricted areas are the whole point of a disguise.** Without the module, the game still counts you as trespassing, even in the perfect uniform. You can pass for an officer in the street, but not walk into the police station.
-- **Without the gauge, you cannot see suspicion rise.** It still does, so your cover can be blown with no warning.
-
-I publish it anyway in case someone wants to take it further on their side. The missing part is in `undercover/src/undercover.c`: it hooks the game's own restricted area checks and its detection gauge, with the addresses for GTA VI 1.0.2.1. It would need to be ported to a Windows plugin. If you do it, please open an issue or a pull request.
-
-1. Download `undercover-0.8.3-vise-scripts.zip` from the **Releases** page.
-2. Extract it into the folder that already holds VISE's `scripts` folder, and let the folders merge.
+Without `undercover.asi` the scripts still run, but the game counts you as trespassing in any outfit and the gauge does not show.
 
 ## Settings
 
@@ -101,7 +92,7 @@ Settings are at the top of the scripts. The names and comments in the code are i
 
 ## Still to fix
 
-- On Windows, restricted areas and the detection gauge: see [Windows](#windows).
+- On Windows, the arrows above people's heads are missing, and only Suspect Classic has been tried so far: see [Windows](#windows).
 - The game's wardrobe wheel still shows your usual outfit as the current one while you are disguised.
 - A bag taken with the clothes cannot always be removed.
 - Hats and glasses are not taken, and yours stay on.
@@ -114,7 +105,7 @@ If you solve one of these, a pull request is very welcome.
 
 ## Build from source
 
-`./build.sh` compiles the small native module with any C compiler and puts the archives in `dist/`.
+`./build.sh` compiles the small native module with any C compiler and puts the archives in `dist/`. For Windows, `windows\build.cmd` compiles the VISE plugin.
 
 ## Make it yours
 
@@ -124,7 +115,7 @@ Fork it, take it apart, fix what bothers you, or use it as the starting point fo
 
 - [GTA VI Landmarks Data](https://gtadb.org) by gtadb.org and contributors (CC BY 4.0): place positions, trimmed and adapted
 - PengVIn (GPL-3.0): `pengvin_mod.h`, the mod interface
-- [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT): the script engine this mod runs on
+- [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT): the script engine this mod runs on, and `windows/sdk/vise.h`, its plugin interface
 
 Vibe-coded with Claude, tested in the game by hand.
 
