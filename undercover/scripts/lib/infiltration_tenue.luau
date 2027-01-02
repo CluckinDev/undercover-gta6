@@ -89,11 +89,14 @@ for _, choix in { SOUS.homme, SOUS.femme } do
 end
 
 -- Les habits seuls, et s'ils suffisent à habiller quelqu'un : un bas (et un haut pour une femme), ou une pièce entière.
+-- Sur un corps démembré, le jeu ajoute une pièce à lui parmi les habits (catégorie sans nom, 2/1/2027) : prise avec l'uniforme, elle
+-- démembrait le joueur à son tour. Jamais un vêtement.
+local PAS_UN_HABIT: { [number]: boolean } = { [0x9162191C] = true }
 function Tenue.habits(l: { Piece }, homme: boolean): ({ Piece }, boolean)
     local h: { Piece } = {}
     local haut, bas, entier = false, false, false
     for _, p in l do
-        if not p.corps and p.cat ~= 0 then
+        if not p.corps and p.cat ~= 0 and not PAS_UN_HABIT[p.cat] then
             table.insert(h, p)
             if not NOTRES[p.kit] then -- déjà déshabillé par nous : plus rien à prendre
                 haut = haut or HAUT[p.cat] == true
@@ -279,6 +282,19 @@ function Tenue.entamee(voulu: { Piece }, porte: { Piece }): boolean
     end
     return false
 end
+-- A-t-on mis un autre haut, un autre bas à la place ? Sinon, des pièces sont seulement ôtées (page « Clothes » de la roue) : on peut les remettre.
+function Tenue.remplacee(voulu: { Piece }, porte: { Piece }): boolean
+    local a: { [number]: boolean } = {}
+    for _, p in voulu do
+        a[p.kit] = true
+    end
+    for _, p in porte do
+        if essentiel(p) and not p.corps and not a[p.kit] then
+            return true
+        end
+    end
+    return false
+end
 -- Porte-t-on encore le haut, le bas ou la pièce entière de ces habits-là, sans que ce soit aussi à vous ?
 function Tenue.garde_essentiel(porte: { Piece }, habits: { Piece }, propres: { Piece }): boolean
     local a_eux: { [number]: boolean } = {}
@@ -401,38 +417,6 @@ function Tenue.sans(propres: { Piece }, habits: { Piece }, homme: boolean): ({ P
         end
     end
     return l, #propres - #l
-end
-
--- Vos habits enregistrés, s'ils ne sont jamais revenus depuis le déguisement : ni remis (pieds), ni remplacés par vous (choisi).
-function Tenue.perdue(r: any, porte: { Piece }?): { Piece }?
-    if type(r) ~= "table" or r.pieds == true and r.rendu ~= true or r.choisi == true or porte == nil then
-        return nil
-    end
-    local propres = Tenue.relire(r.propres)
-    return if propres ~= nil and Tenue.part_base(propres, porte) < 0.6 then propres else nil
-end
-
--- Vos habits rendus par nous, puis la partie quittée sans sauvegarde : le jeu recharge les anciens (30/12). `r.rendu` s'en souvient.
--- `s` : l'état de ce personnage depuis le chargement du script. Appelé toutes les 1,5 s, hors déguisement.
--- « remettre » : la partie chargée ne les a pas ; « gardes » : elle les a ; « choisi » : vous vous êtes changé depuis ; sinon nil.
-function Tenue.rendue(r: any, porte: { Piece }?, s: { n: number, charge: boolean, oui: boolean? }): string?
-    if type(r) ~= "table" or r.rendu ~= true or porte == nil then
-        return nil
-    end
-    local propres = Tenue.relire(r.propres)
-    if propres == nil then
-        return nil
-    end
-    local oui = Tenue.part_base(propres, porte) >= 0.6
-    s.n = if s.oui == oui then s.n + 1 else 1
-    s.oui = oui
-    -- Six secondes de suite pour les remettre, douze pour le reste : le jeu habille par étapes.
-    if s.n < (if s.charge or oui then 8 else 4) or s.charge and oui then
-        return nil
-    end
-    local avant = s.charge
-    s.n, s.charge = 0, true
-    return if avant then "choisi" elseif oui then "gardes" else "remettre"
 end
 
 -- Copie, gardée par le jeu, de ce que porte quelqu'un : la manière la plus sûre de tout lui rendre plus tard.

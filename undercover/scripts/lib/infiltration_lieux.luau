@@ -1,6 +1,6 @@
 --!strict
 -- Où chaque tenue est à sa place : nom, x, y, rayon (m), tenues admises, bande. Fabriqué par outils-essai/lieux_infiltration.py.
--- Positions : « GTA VI Landmarks Data » de gtadb.org (CC BY 4.0), approximatives.
+-- Positions : « GTA VI Landmarks Data » de gtadb.org (CC BY 4.0), approximatives ; repaires : Perpetuity (MIT), via Rivals.
 return {
     { "Schlott Construction", -6202.6, 4451.6, 60, "construction security", "" },
     { "Thundergolf (under construction)", -129.1, 4242.1, 60, "construction security", "" },
@@ -9,6 +9,30 @@ return {
     { "Hamlet City Fire Rescue Department", -3224.7, -3080.9, 45, "fire medic", "" },
     { "Key Lento Fire Dept", -1968.4, -5220.7, 45, "fire medic", "" },
     { "Watson Bay Volunteer Fire Rescue", -5019.5, -3398.9, 45, "fire medic", "" },
+    { "Biker Hideout", -2012.4, 3915.4, 45, "gang", "finalchapter" },
+    { "Brooks Boatworks", -6548.0, 4338.2, 45, "gang", "koltandassoc" },
+    { "Casa Guardia", -1127.6, 389.3, 45, "gang", "guardia" },
+    { "Farm Fix Meth Lab", -1196.8, 3721.2, 45, "gang", "finalchapter" },
+    { "Fishing Shacks", -4497.9, -4433.2, 45, "gang", "kingfishers" },
+    { "Hog Stars Garage", -2763.5, 4062.6, 45, "gang", "finalchapter" },
+    { "Illegal Sneaker Trade", -995.6, 1490.6, 45, "gang", "san4san" },
+    { "Irons Building Supply", -3017.3, 3963.1, 45, "gang", "finalchapter" },
+    { "JanJak's Garage", -1263.9, 1202.3, 45, "gang", "san4san" },
+    { "June Warehouse", -6492.8, 3557.9, 45, "gang", "koltandassoc" },
+    { "Kingpin Bowling", -6380.4, 3215.5, 45, "gang", "koltandassoc" },
+    { "La Cascara Motel", -6853.4, 3958.9, 45, "gang", "koltandassoc" },
+    { "La Perle Trap House", -783.2, 1707.5, 45, "gang", "san4san" },
+    { "Manatee Motel", -3008.1, -4114.9, 45, "gang", "kingfishers" },
+    { "Nova Auto Junkyard", -2473.7, -3406.7, 45, "gang", "m7mara" },
+    { "Palmer Fishing Warehouse", -5349.1, -3135.2, 45, "gang", "polillanegra" },
+    { "Parlor Apartments", -1333.2, 699.4, 45, "gang", "san4san" },
+    { "Saber Shipping Facility", -1537.0, 579.3, 45, "gang", "guardia" },
+    { "Saber Shipping Yard", -1417.7, 181.4, 45, "gang", "guardia" },
+    { "Sound4Sound Studio", -390.0, 1920.5, 45, "gang", "san4san" },
+    { "Stash House", -6355.4, 4324.6, 45, "gang", "koltandassoc" },
+    { "Sunrise RV Park", -3473.7, -4487.4, 45, "gang", "kingfishers" },
+    { "Watson Bay Safehouse", -4569.8, -2935.7, 45, "gang", "polillanegra" },
+    { "Weed Grow", -1356.0, 7112.8, 45, "gang", "m7mara" },
     { "Adams-Olsen Medical Center", -2958.1, 4498.4, 70, "medic police security fire", "" },
     { "Capri Regional Medical Center", -6876.5, -123.4, 70, "medic police security fire", "" },
     { "Donald West Medical Center", -1418.0, 2873.2, 70, "medic police security fire", "" },

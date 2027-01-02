@@ -14,6 +14,24 @@ local troupe = NpcDirector.Director.new({ default_cleanup_mode = "release" })
 type Porteur = { p: string, kits: { [number]: boolean } }
 export type Pret = { modele: any, habits: any, la: { Porteur }, venu: string?, etape: string, t: number, essais: number, pret: boolean, fini: boolean, log: (string) -> () }
 local tous: { Pret } = {}
+-- Mesuré en jeu le 1/1/2027 : avec Leonida Outfitters, le jeu connaît tous les habits de PNJ, même portés par personne. Plus besoin de
+-- prêteur, et le corps peut être déshabillé aussitôt. Vérifié à chaque prise, puis surveillé : une pièce oubliée fait revenir un prêteur.
+local function connu(kit: number): boolean
+    local ok, c = appel("MISC::_GET_KIT_CATEGORY", "u32->u32", kit)
+    return ok and type(c) == "number" and c ~= 0
+end
+Preteur.temoins = {} :: { number } -- pièces prises çà et là dans les tenues de Leonida
+local function catalogue(): boolean
+    if #Preteur.temoins < 8 then
+        return false
+    end
+    for _, k in Preteur.temoins do
+        if not connu(k) then
+            return false
+        end
+    end
+    return true
+end
 
 local function manque(q: Pret): { number }
     local l = {}
@@ -53,6 +71,10 @@ function Preteur.demander(modele: any, habits: any, log: (string) -> ()): Pret?
     end
     local q: Pret = { modele = modele, habits = habits, la = {}, venu = nil, etape = "attente", t = 0, essais = 0, pret = false, fini = false, log = log }
     table.insert(tous, q)
+    if catalogue() then
+        q.etape, q.pret = "catalogue", true
+        log("prêteur : inutile, le jeu connaît ces habits")
+    end
     return q
 end
 function Preteur.finir(q: Pret?)
@@ -91,6 +113,19 @@ local function encore(q: Pret, pourquoi: string?)
 end
 local function suivre(q: Pret, dt: number, x: number, y: number, z: number)
     q.t += dt
+    if q.etape == "catalogue" then
+        if q.t > 1 then
+            q.t = 0
+            for _, k in q.habits do
+                if k.corps ~= true and not connu(k.kit) then
+                    q.etape, q.pret = "attente", false
+                    q.log(string.format("prêteur : %08X oublié par le jeu, on en cherche un", k.kit % 4294967296))
+                    return
+                end
+            end
+        end
+        return
+    end
     for i = #q.la, 1, -1 do
         if not existe(q.la[i].p) then
             table.remove(q.la, i)

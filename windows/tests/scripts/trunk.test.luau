@@ -1,7 +1,6 @@
 --!strict
--- Your own clothes at the trunk of your last car, and after a save made in uniform.
+-- Your own clothes at the open trunk of a car.
 local T = require("vise_test")
-local Tenue = require("infiltration_tenue")
 local Coffre = require("infiltration_coffre")
 local Settings: any = require("undercover_settings")
 
@@ -57,45 +56,4 @@ T.test("a car you did not drive last", function()
     Settings.trunk_own_cars = false
     T.truthy(Coffre.ici(100, 197, 30) == nil)
     Settings.trunk_own_cars = true
-end)
-
-local function outfit(shirt: number, pants: number): any
-    return {
-        { kit = 1, var = 1, cat = vise.joaat("heads"), corps = true },
-        { kit = shirt, var = 1, cat = vise.joaat("shirts"), corps = false },
-        { kit = pants, var = 1, cat = vise.joaat("pants"), corps = false },
-    }
-end
-
-T.test("own clothes that never came back", function()
-    local saved = Tenue.ecrire(outfit(10, 11))
-    local l = Tenue.perdue({ propres = saved }, outfit(20, 21))
-    T.truthy(l ~= nil and #(l :: any) == 3)
-    T.truthy(Tenue.perdue({ propres = saved }, outfit(10, 11)) == nil) -- worn
-    T.truthy(Tenue.perdue({ propres = saved, pieds = true }, outfit(20, 21)) == nil) -- were back since
-    T.truthy(Tenue.perdue({ propres = saved, pieds = true, rendu = true }, outfit(20, 21)) ~= nil) -- back, but not saved
-    T.truthy(Tenue.perdue({ propres = saved, choisi = true }, outfit(20, 21)) == nil) -- changed at a wardrobe
-    T.truthy(Tenue.perdue({ propres = saved }, nil) == nil)
-    T.truthy(Tenue.perdue(nil, outfit(20, 21)) == nil)
-end)
-
-T.test("clothes given back, then the game closed without saving", function()
-    local r = { propres = Tenue.ecrire(outfit(10, 11)), rendu = true }
-    local function run(s: any, worn: any, times: number): string?
-        local answer: string? = nil
-        for _ = 1, times do
-            answer = Tenue.rendue(r, worn, s) or answer
-        end
-        return answer
-    end
-    local s: any = { n = 0, charge = false }
-    T.equal(run(s, outfit(20, 21), 3), nil)
-    T.equal(run(s, outfit(20, 21), 1), "remettre") -- the loaded game has the old ones
-    T.equal(run(s, outfit(10, 11), 50), nil) -- back on: nothing more to do
-    T.equal(run(s, outfit(20, 21), 7), nil)
-    T.equal(run(s, outfit(10, 11), 1), nil) -- only a moment
-    T.equal(run(s, outfit(20, 21), 8), "choisi") -- changed at a wardrobe
-    T.equal(run({ n = 0, charge = false }, outfit(10, 11), 8), "gardes") -- the loaded game has them
-    r.rendu = false
-    T.equal(run({ n = 0, charge = false }, outfit(20, 21), 20), nil)
 end)

@@ -1,7 +1,7 @@
 name = "Undercover"
-version = "0.5.18"
+version = "0.8.3"
 author = "CluckinDev"
-description = "Take the clothes off a body and pass for one of them. Do not get too close."
+description = "Wear their outfit, taken off a body or your own, and pass for one of them. Do not get too close."
 library = "libundercover.so"
 requires = ["vise"]
 enabled = true
