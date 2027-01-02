@@ -1,6 +1,6 @@
 --!strict
 -- Un sac du jeu posé au sol, là où vos propres habits vous attendent.
-local Sac = {}
+local Sac = { coffre = require("infiltration_coffre").ici } -- rangé ici : Luau limite le nombre de variables du script
 
 local MODELES = { "prop_am_con_bag_player_rucksack_01a", "prop_am_bag_player_duffle_gym_02a", "prop_am_con_bag_player_duffle_01a" }
 local LOIN = 60.0 -- m : au-delà on ne pose rien, le jeu l'enlèverait

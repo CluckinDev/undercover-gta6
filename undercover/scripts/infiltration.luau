@@ -6,7 +6,7 @@
 -- * Mais ils se connaissent : trop près, trop longtemps, sous leurs yeux, ils se méfient. Leurs chefs, plus vite et de plus
 --   loin. Courir, s'accroupir ou sortir une arme aggrave ; marcher normalement et passer dans leur dos aide.
 -- * Démasqué : la police vous recherche, une bande ou un vigile vous attaque. La tenue est grillée, il en faut une autre.
--- * Vos habits restent là où vous vous êtes changé (invite « TAKE YOUR CLOTHES BACK ») ; une garde-robe marche aussi.
+-- * Vos habits restent là où vous vous êtes changé (invite « TAKE YOUR CLOTHES BACK »), ou au coffre ouvert de votre voiture ; une garde-robe marche aussi.
 -- * « Nearby spot » du mod Animations : installé dans le décor, on vous soupçonne moins. Et changez-vous sans témoin.
 -- * Rien pendant les missions. Pas de message ni d'affichage maison : l'invite et la jauge du jeu, et les gens qui se tournent vers vous.
 --
@@ -2343,6 +2343,23 @@ local function a_chaque_image(dt: number)
             montrer("habits", function()
                 return Prompt.at(s.x, s.y, s.z - 0.6, Jauge.texte("TAKE YOUR CLOTHES BACK"))
             end)
+            return
+        end
+        -- Au coffre ouvert de votre voiture, le bouton habituel est au jeu : notre ligne va dans sa liste.
+        if corps == nil and s.age > 3 and not court and x ~= nil and Sac.coffre(x, y, z) then
+            if invite ~= nil and invite.sur == "habits" and invite.liste and Liste.existe(invite.id) then
+                return
+            end
+            retirer()
+            local id, err = Liste.creer(Jauge.texte("TAKE YOUR CLOTHES BACK"), CROIX_LISTE)
+            if id ~= nil then
+                log("invite du coffre")
+                invite = { id = id, sur = "habits", liste = true, libre = false }
+                invite_t = 0
+            else
+                log("invite du coffre impossible : " .. tostring(err))
+                pause = 5
+            end
             return
         end
     end

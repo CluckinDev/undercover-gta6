@@ -27,6 +27,7 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 - **Restricted areas are the game's own.** In the right outfit you can walk in without trespassing. Blow your cover and it counts again.
 - Someone is looking? With [Animations](https://github.com/CluckinDev/animations-gta6), use **Nearby spot** to lean, wait or look busy like everyone else.
 - If your cover is blown, that outfit is burned. The police put a star on you. Your own clothes stay where you left them.
+- You can also change back at the open trunk of the last car you drove.
 - No text on screen, and nothing happens during missions.
 - The prompts follow the game's language: English, German, French, Italian, Spanish, Portuguese, Polish, Russian, Korean, Japanese and Chinese. Native speakers have not checked them: to fix one, edit `undercover/scripts/lib/infiltration_langue.luau`.
 
@@ -54,6 +55,7 @@ Optional: each mod also runs on its own.
 
 - **The Windows port** of the native part: restricted areas and the detection gauge. See [Windows](#windows).
 - **The translations** of the prompts.
+- **Changing back at the trunk of your car.** I rewrote it, and have not played this version yet.
 
 I play on Linux and have not tested the Windows plugin myself.
 
