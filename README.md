@@ -4,6 +4,10 @@
 
 A single-player mod for GTA VI on PC.
 
+[![Watch the video: WAiNK IT 2.0, Undercover and Lost Weapons together](https://i.ytimg.com/vi/P6q8t5e-0Uw/hqdefault.jpg)](https://youtu.be/P6q8t5e-0Uw)
+
+*Watch the video: WAiNK IT 2.0, Undercover and Lost Weapons together.*
+
 Inspired by the disguises of the **Hitman** games.
 
 ![Take the clothes](media/1-take-clothes.gif)
@@ -16,33 +20,46 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 
 ## Features
 
-- Works with police, security, medics, firefighters, builders, the military and shop staff.
+- Works with police, six gangs, security, medics, firefighters, builders, the military and shop staff.
 - You can also take the clothes of most other people, though not all of them. Those are just for the look: they do not disguise you as anyone.
 - They know each other: stay too close for too long and suspicion rises, on the game's own detection gauge. Leaders notice sooner and from farther away.
 - Running, crouching or drawing a weapon makes it worse. Walking and staying behind them helps.
 - **Restricted areas are the game's own.** In the right outfit you can walk in without trespassing. Blow your cover and it counts again.
-- Someone is looking? **BLEND IN** appears near a spot where your character can lean, wait or look busy like everyone else.
+- Someone is looking? With [Animations](https://github.com/CluckinDev/animations-gta6), use **Nearby spot** to lean, wait or look busy like everyone else.
 - If your cover is blown, that outfit is burned. The police put a star on you. Your own clothes stay where you left them.
 - No text on screen, and nothing happens during missions.
 
-## New in 0.5.18
+## Works with
 
-- Rebuilt around the game's own restricted areas and detection gauge.
-- BLEND IN uses real spots of the scenery.
-- The change of clothes is hidden by the game's rise to the sky.
-- Gang disguises and gang hideouts are gone: their clothes are now only clothes.
+Optional: each mod also runs on its own.
+
+- [Animations](https://github.com/CluckinDev/animations-gta6): use **Nearby spot** while disguised to blend in.
+- With [WAiNK IT 2.0](https://github.com/CluckinDev/waink-it-2.0-gta6): when you cut the power at night, colleagues recognize you much more slowly.
+- [Lost Weapons](https://github.com/CluckinDev/lost-weapons-gta6): walk into the police station in uniform and get your weapons back.
+- [Loose Ends](https://github.com/CluckinDev/loose-ends-gta6): taking someone's clothes leaves your prints.
+
+## New in 0.8.3
+
+- **Gang disguises are back**, for six gangs. Each outfit only opens that gang's own places.
+- **Hold** the button to take clothes, and to take yours back from the bag.
+- Clothes you take are added to your wardrobe.
+- An arrow above people's heads shows who is getting suspicious, next to the arc of the game's gauge.
+- Harder: colleagues notice you sooner. They turn to you, then question you, then see through you.
+- In uniform, the police forget the description they had of you.
+- **BLEND IN is gone.** Use **Nearby spot** from Animations instead: it does the same thing, better.
+- Loading another save no longer puts the last uniform back on.
 
 ## Requirements
 
 - GTA VI **1.0.2.1**. Other versions are not supported.
-- [VISE](https://github.com/letilav0/VISE). Developed with a lightly modified 0.9.5, and not tested yet with the standard version.
+- [VISE](https://github.com/letilav0/VISE) **0.9.5 or newer**. Developed with a lightly modified 0.9.5. Everything the mod asks of VISE also exists in 1.3.0, the latest version, but it has not been tested with it in the game.
 - Linux with **PengVIn**, or Windows with a runner that loads VISE plugins: read [Windows](#windows) first.
 
 ## Install
 
 ### Linux (PengVIn)
 
-1. Download `undercover-0.5.18-pengvin.zip` from the **Releases** page.
+1. Download `undercover-0.8.3-pengvin.zip` from the **Releases** page.
 2. Extract the `undercover` folder into PengVIn's `mods` folder, usually `~/.local/share/PengVIn/mods`.
 3. Turn on VISE and Undercover in PengVIn, then restart the game.
 
@@ -55,6 +72,8 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 3. Copy the contents of `undercover\scripts` into VISE's `scripts` folder next to it, and let the folders merge.
 4. Restart the game. `vise.log` then says `[Undercover] restricted areas: ready, gauge: ready`.
 
+**Not on Windows yet:** the arrows above people's heads, new in 0.8.3. The gauge shows people who are off screen; someone suspicious in front of you turns to you, but gets no arrow.
+
 Without `undercover.asi` the scripts still run, but the game counts you as trespassing in any outfit and the gauge does not show.
 
 ## Settings
@@ -65,10 +84,10 @@ Settings are at the top of the scripts. The names and comments in the code are i
 
 ## Still to fix
 
-- On Windows, only Suspect Classic has been tried so far: see [Windows](#windows).
+- On Windows, the arrows above people's heads are missing, and only Suspect Classic has been tried so far: see [Windows](#windows).
 - The game's wardrobe wheel still shows your usual outfit as the current one while you are disguised.
 - A bag taken with the clothes cannot always be removed.
-- Hats and glasses are not taken.
+- Hats and glasses are not taken, and yours stay on.
 
 If you solve one of these, a pull request is very welcome.
 

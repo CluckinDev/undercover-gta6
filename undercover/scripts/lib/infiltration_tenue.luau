@@ -89,11 +89,14 @@ for _, choix in { SOUS.homme, SOUS.femme } do
 end
 
 -- Les habits seuls, et s'ils suffisent à habiller quelqu'un : un bas (et un haut pour une femme), ou une pièce entière.
+-- Sur un corps démembré, le jeu ajoute une pièce à lui parmi les habits (catégorie sans nom, 2/1/2027) : prise avec l'uniforme, elle
+-- démembrait le joueur à son tour. Jamais un vêtement.
+local PAS_UN_HABIT: { [number]: boolean } = { [0x9162191C] = true }
 function Tenue.habits(l: { Piece }, homme: boolean): ({ Piece }, boolean)
     local h: { Piece } = {}
     local haut, bas, entier = false, false, false
     for _, p in l do
-        if not p.corps and p.cat ~= 0 then
+        if not p.corps and p.cat ~= 0 and not PAS_UN_HABIT[p.cat] then
             table.insert(h, p)
             if not NOTRES[p.kit] then -- déjà déshabillé par nous : plus rien à prendre
                 haut = haut or HAUT[p.cat] == true
@@ -274,6 +277,19 @@ function Tenue.entamee(voulu: { Piece }, porte: { Piece }): boolean
             end
         end
         if n > 0 and reste == 0 then
+            return true
+        end
+    end
+    return false
+end
+-- A-t-on mis un autre haut, un autre bas à la place ? Sinon, des pièces sont seulement ôtées (page « Clothes » de la roue) : on peut les remettre.
+function Tenue.remplacee(voulu: { Piece }, porte: { Piece }): boolean
+    local a: { [number]: boolean } = {}
+    for _, p in voulu do
+        a[p.kit] = true
+    end
+    for _, p in porte do
+        if essentiel(p) and not p.corps and not a[p.kit] then
             return true
         end
     end

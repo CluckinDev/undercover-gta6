@@ -25,7 +25,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.5.18-win1";
+constexpr char kVersion[] = "0.8.3-win1";
 constexpr uint32_t kGameTimestamp = 0x6AF783D4;  // the image size differs between runners, so it is not checked
 
 constexpr int kMax = 8;            // people with a gauge

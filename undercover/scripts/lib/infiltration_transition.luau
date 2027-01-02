@@ -1,6 +1,6 @@
 --!strict
--- Le changement de tenue, caché par une transition du jeu : dehors, la montée au ciel des voitures commandées (choisie
--- le 28/12) ; à l'intérieur, ou si elle ne part pas, le fondu au noir.
+-- Le changement de tenue, caché par une transition du jeu : la montée au ciel des voitures commandées (choisie
+-- décidé), dehors comme à l'intérieur (2/1/2027) ; le fondu au noir seulement si elle ne part pas.
 local Transition = {}
 
 local CLE = vise.joaat("undercover_tenue")
@@ -38,10 +38,6 @@ local function monter(): boolean
     local ok, ped = appel("PLAYER::PLAYER_PED_ID", "->h")
     if not ok or type(ped) ~= "string" or etape() ~= REPOS then
         return false
-    end
-    local oki, piece = appel("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
-    if not oki or piece ~= 0 then
-        return false -- la caméra traverserait le plafond
     end
     local okp, x, y, z = appel("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
     local okc, cap = appel("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
