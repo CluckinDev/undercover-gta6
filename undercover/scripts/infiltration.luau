@@ -1602,7 +1602,7 @@ function creer_au_corps(corps: string): number?
     if not ok or type(id) ~= "number" or id == 0 then
         return nil
     end
-    Prompt.set_text(id, "TAKE CLOTHES")
+    Prompt.set_text(id, Jauge.texte("TAKE CLOTHES"))
     for _, v in VARIANTES_CORPS do
         appel("PLAYER::_ADD_INTERACTION_OPTION_FLAG", "i32,u32->", id, v)
     end
@@ -2341,7 +2341,7 @@ local function a_chaque_image(dt: number)
                 log("invite du sac")
             end
             montrer("habits", function()
-                return Prompt.at(s.x, s.y, s.z - 0.6, "TAKE YOUR CLOTHES BACK")
+                return Prompt.at(s.x, s.y, s.z - 0.6, Jauge.texte("TAKE YOUR CLOTHES BACK"))
             end)
             return
         end
@@ -2363,7 +2363,7 @@ local function a_chaque_image(dt: number)
     if corps ~= nil and not court then
         if invite == nil or invite.sur ~= corps or not invite.liste or not Liste.existe(invite.id) then
             retirer()
-            local id, err = Liste.creer("TAKE CLOTHES", CROIX_LISTE)
+            local id, err = Liste.creer(Jauge.texte("TAKE CLOTHES"), CROIX_LISTE)
             if id ~= nil then
                 invite = { id = id, sur = corps, liste = true, libre = false }
                 invite_t = 0

@@ -4,7 +4,7 @@
 -- fonctions du jeu (bleu pour un policier, ambre sinon, couleur d'alerte à 100).
 local Pont = require("infiltration_pont")
 
-local Jauge = { dire = Pont.dire }
+local Jauge = { dire = Pont.dire, texte = require("infiltration_langue").texte } -- rangés ici : Luau limite le nombre de variables du script
 
 local MAX = 6
 local ALERTE_S = 3.0

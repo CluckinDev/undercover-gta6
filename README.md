@@ -28,6 +28,7 @@ Knock someone out, or worse, and use the **TAKE CLOTHES** prompt. Their colleagu
 - Someone is looking? With [Animations](https://github.com/CluckinDev/animations-gta6), use **Nearby spot** to lean, wait or look busy like everyone else.
 - If your cover is blown, that outfit is burned. The police put a star on you. Your own clothes stay where you left them.
 - No text on screen, and nothing happens during missions.
+- The prompts follow the game's language: English, German, French, Italian, Spanish, Portuguese, Polish, Russian, Korean, Japanese and Chinese. Native speakers have not checked them: to fix one, edit `undercover/scripts/lib/infiltration_langue.luau`.
 
 ## Works with
 
@@ -49,13 +50,12 @@ Optional: each mod also runs on its own.
 - **BLEND IN is gone.** Use **Nearby spot** from Animations instead: it does the same thing, better.
 - Loading another save no longer puts the last uniform back on.
 
-## Windows port by Solilord
+## Thanks to Solilord
 
-[Solilord](https://github.com/Solilord/undercover-gta6/tree/windows-plugin) ported the missing native part to Windows, as a VISE plugin: restricted areas open up in the right outfit, and the detection gauge shows. Thank you!
+- **The Windows port** of the native part: restricted areas and the detection gauge. See [Windows](#windows).
+- **The translations** of the prompts.
 
-- Solilord played it with the 0.5.18 scripts, on Suspect Classic. With 0.8.3, only offline tests have run so far, and the arrows are not ported yet.
-- You have to build the plugin yourself for now: the steps are in the fork's README.
-- I play on Linux and have not tested it. It is offered for this repository in [pull request #1](https://github.com/CluckinDev/undercover-gta6/pull/1). The [Windows](#windows) section below describes the mod without it.
+I play on Linux and have not tested the Windows plugin myself.
 
 ## Requirements
 
